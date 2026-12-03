@@ -90,6 +90,7 @@ test('pela internet só existe a página do celular', { skip: pular }, async () 
   const { token } = (await req(local, '/api/admin/entrar', { metodo: 'POST', corpo: { pin: '1234' } })).dados;
   const fechados = [
     ['GET', '/'],
+    ['GET', '/totem'],
     ['GET', '/admin'],
     ['GET', '/vendor/qrcode.js'],
     ['GET', '/api/config'],

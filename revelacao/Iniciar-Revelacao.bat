@@ -1,11 +1,12 @@
 @echo off
 setlocal
-title Amor por Fotos - Totem
+title Amor por Fotos - Revelacao
 cd /d "%~dp0"
 
-rem  Duplo clique: abre o totem em tela cheia, imprimindo direto na impressora padrao.
-rem  "Iniciar-Teste.bat" chama este arquivo com o parametro "teste" (janela normal).
-set "MODO=--totem"
+rem  Duplo clique: abre a revelacao de fotos (balcao) numa janela propria.
+rem  "Iniciar-Totem.bat" chama este arquivo com o parametro "totem" (tela cheia, para depois).
+set "MODO=--computador"
+if /i "%~1"=="totem" set "MODO=--totem"
 if /i "%~1"=="teste" set "MODO=--teste"
 
 set "NODE="
@@ -15,7 +16,7 @@ if defined NODE goto iniciar
 
 echo.
 echo   O Node.js ainda nao esta neste computador.
-echo   Vou baixar uma copia so para o totem (cerca de 30 MB). Aguarde...
+echo   Vou baixar uma copia so para este programa (cerca de 30 MB). Aguarde...
 echo.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0instalar-node.ps1"
 if errorlevel 1 goto falha

@@ -22,7 +22,7 @@
       <p class="t-lead" id="pin-texto">Digite o PIN.</p>
       <div class="pin-pontos" id="pin-pontos" aria-live="polite"></div>
       <div class="pin-teclas" id="pin-teclas"></div>
-      <a class="af-btn" href="/"><span data-icone="voltar"></span><span>Voltar ao totem</span></a>
+      <a class="af-btn voltar" href="/"><span data-icone="voltar"></span><span>Voltar</span></a>
     </div>
   </section>
 
@@ -38,8 +38,8 @@
       </nav>
       <div class="chips">
         <button class="af-btn" type="button" id="teclado" hidden><span data-icone="teclado"></span><span>Teclado</span></button>
-        <button class="af-btn" type="button" id="encerrar">Fechar totem</button>
-        <a class="af-btn af-btn-primary" href="/"><span data-icone="voltar"></span><span>Voltar ao totem</span></a>
+        <button class="af-btn" type="button" id="encerrar">Fechar programa</button>
+        <a class="af-btn af-btn-primary voltar" href="/"><span data-icone="voltar"></span><span>Voltar</span></a>
       </div>
     </header>
     <p class="faixa" id="faixa-pin" hidden>O PIN ainda é o padrão (1234). Troque em Configurações → Segurança.</p>
@@ -78,7 +78,7 @@
     <div class="aba" data-aba="impressora" hidden>
       <div class="cartoes-ajuda">
         <article class="ajuda largo">
-          <h2 class="t-heading">Impressora do totem</h2>
+          <h2 class="t-heading">Impressora</h2>
           <p id="imp-resumo">Procurando as impressoras instaladas…</p>
           <ul class="impressoras" id="imp-lista"></ul>
           <div class="chips">
@@ -93,10 +93,10 @@
           <button class="af-btn af-btn-primary btn-lg" type="button" id="teste"><span data-icone="impressora"></span><span>Imprimir teste</span></button>
         </article>
         <article class="ajuda">
-          <h2 class="t-heading">Como o totem imprime</h2>
+          <h2 class="t-heading">Como o programa imprime</h2>
           <ol class="lista-num">
-            <li>O totem manda cada foto, já recortada no tamanho certo, direto para a impressora escolhida acima, no papel do driver que tem aquela medida. Se isso não estiver disponível, imprime pelo navegador na <strong>impressora padrão do Windows</strong>.</li>
-            <li>Ao abrir, o totem procura a ASK-400 e a define como padrão sozinho. Se ela não aparecer marcada acima, toque em <strong>Usar esta</strong>.</li>
+            <li>O programa manda cada foto, já recortada no tamanho certo, direto para a impressora escolhida acima, no papel do driver que tem aquela medida. Se isso não estiver disponível, imprime pelo navegador na <strong>impressora padrão do Windows</strong>.</li>
+            <li>Ao abrir, o programa procura a ASK-400 e a define como padrão sozinho. Se ela não aparecer marcada acima, toque em <strong>Usar esta</strong>.</li>
             <li>Em <strong>Papel e margens</strong>, escolha o papel carregado (por exemplo 10x15 / 4x6) e impressão <strong>sem margem</strong>.</li>
             <li>Em Configurações, desative os tamanhos que o papel carregado não consegue fazer.</li>
           </ol>

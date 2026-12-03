@@ -1,13 +1,22 @@
-/* Tela do totem: início → enviar fotos → montar pedido → revelar → pronto. */
+/*
+ * Tela de revelação. Dois modos na mesma página:
+ *   balcão (/)      — o atendente abre as fotos do computador, monta o pedido e revela;
+ *   totem  (/totem) — o cliente envia do celular pelo QR Code (início → enviar → escolher → revelar).
+ */
 import {
   $, $$, el, api, brl, plural, carregarImagem, prepararFoto, enviarFoto, novoAjuste, dimsGiradas, ehPaisagem,
   moldura, limitarAjuste, dpiEfetivo, pintarPrevia, renderizarImpressao, qrSvg, textoWifi,
   formatoDoModelo, dividirEmFolhas, renderizarFolha, pintarFolha,
+  carregarLetras, novaLegenda, LETRAS, CORES_LETRA, MOLDURAS, TAMANHOS_LETRA,
 } from './comum.js';
 import { icone, aplicarIcones } from './icones.js';
 import { imprimirPedido } from './imprimir.js';
 
 const DPI_MINIMO = 110; // abaixo disso a foto sai visivelmente sem nitidez
+const MODO = location.pathname.replace(/\/+$/, '') === '/totem' ? 'totem' : 'computador';
+const BALCAO = MODO === 'computador';
+const LARG_CARTAO = BALCAO ? 320 : 420; // px da prévia em cada cartão
+document.documentElement.dataset.modo = MODO;
 const app = $('#app');
 const modais = $('#modais');
 
@@ -130,8 +139,13 @@ function passo(valor, min, max, aoMudar) {
 /* ───────────── configuração e início ───────────── */
 
 async function carregarConfig() {
-  E.cfg = await api('/api/config');
-  document.title = `${E.cfg.loja} — Totem`;
+  E.cfg = await api(BALCAO ? '/api/config' : '/api/config?modo=totem');
+  document.title = `${E.cfg.loja} — ${BALCAO ? 'Revelação' : 'Totem'}`;
+  await carregarLetras();
+  if (BALCAO) {
+    $('#cancelar').textContent = 'Novo pedido';
+    $('#dica-pedido').textContent = 'Clique em uma foto para ajustar o enquadramento, o tamanho ou a escrita. Role o mouse sobre a foto para dar zoom.';
+  }
   $('#chamada').textContent = E.cfg.chamada;
   for (const img of $$('.inicio-logo, .topo-logo')) img.alt = E.cfg.loja;
   // ímã, bolinha de Natal…: cada modelo vira um "tamanho" cuja moldura é uma janela do gabarito
@@ -151,17 +165,22 @@ async function comecar() {
   E.ocupado = true;
   try {
     await carregarConfig();
-    E.sessao = await api('/api/sessoes', { metodo: 'POST' });
+    E.sessao = await api(`/api/sessoes${BALCAO ? '?modo=computador' : ''}`, { metodo: 'POST' });
     E.fotos = [];
     E.borda = false;
     $('#borda').checked = false;
     $('#grade-minis').replaceChildren();
-    montarEnvio();
     atualizarGaleria();
-    irPara('fotos');
+    if (BALCAO) {
+      montarPedido();
+      irPara('pedido');
+    } else {
+      montarEnvio();
+      irPara('fotos');
+    }
     sondar();
   } catch (e) {
-    aviso('O totem não respondeu', `${e.message} Chame um atendente.`);
+    aviso(BALCAO ? 'O programa não respondeu' : 'O totem não respondeu', `${e.message} ${BALCAO ? 'Confira se a janela preta do programa está aberta.' : 'Chame um atendente.'}`, [['Tentar de novo', comecar]]);
   } finally {
     E.ocupado = false;
   }
@@ -195,8 +214,13 @@ async function reiniciar() {
   fecharModais();
   $('#grade-minis').replaceChildren();
   $('#grade-cartoes').replaceChildren();
-  irPara('inicio');
   if (antiga) api(`/api/sessoes/${antiga.id}`, { metodo: 'DELETE' }).catch(() => {});
+  if (BALCAO) {
+    // no balcão não há tela de início: já abre um pedido novo, vazio
+    $('#cliente').value = '';
+    return comecar();
+  }
+  irPara('inicio');
   carregarConfig().catch(() => {});
 }
 
@@ -218,7 +242,7 @@ async function sondar() {
       for (const n of novas) {
         const mini = await carregarImagem(`/api/sessoes/${minha.id}/fotos/${n.id}/mini`).catch(() => null);
         if (!mini || E.sessao !== minha) continue;
-        const foto = { ...n, mini, w: n.w || mini.naturalWidth, h: n.h || mini.naturalHeight, formato: E.formato, copias: 1, ...novoAjuste() };
+        const foto = { ...n, mini, w: n.w || mini.naturalWidth, h: n.h || mini.naturalHeight, formato: E.formato, copias: 1, legenda: novaLegenda(), ...novoAjuste() };
         ajustarLimites(foto);
         E.fotos.push(foto);
         adicionarMini(foto);
@@ -254,7 +278,7 @@ async function removerFoto(foto) {
   atualizarGaleria();
   atualizarResumo();
   if (E.sessao) api(`${urlOriginal(foto)}`, { metodo: 'DELETE' }).catch(() => {});
-  if (!E.fotos.length && E.tela === 'pedido') irPara('fotos');
+  if (!E.fotos.length && E.tela === 'pedido' && !BALCAO) irPara('fotos');
 }
 
 let ultimaSessao = { conectado: false, pendentes: 0 };
@@ -284,6 +308,49 @@ function atualizarGaleria(s) {
   st.textContent = texto;
   st.classList.toggle('vivo', vivo);
   st.classList.toggle('ok', !vivo && ultimaSessao.conectado);
+  // no balcão o andamento aparece na barra de baixo do pedido
+  $('#status-pedido').textContent = E.lendoLocal
+    ? `Abrindo fotos… ${E.lendoLocal.feitas} de ${E.lendoLocal.total}`
+    : ultimaSessao.pendentes
+      ? 'Preparando as últimas fotos…'
+      : '';
+  $('#pedido-vazio').hidden = !BALCAO || n > 0 || !!E.lendoLocal;
+}
+
+const EXTENSOES_FOTO = /\.(jpe?g|png|webp|heic|heif|bmp|gif|avif)$/i;
+
+/** Abre arquivos escolhidos ou arrastados: só imagens, na ordem do nome (1, 2, 10…). */
+function abrirArquivos(lista) {
+  const fotos = [...lista]
+    .filter((a) => (a.type || '').startsWith('image/') || EXTENSOES_FOTO.test(a.name || ''))
+    .sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name, 'pt-BR', { numeric: true }));
+  if (!fotos.length) {
+    if (lista.length) aviso('Nenhuma foto aqui', 'Não encontrei fotos (JPG, PNG ou WebP) no que foi aberto.');
+    return;
+  }
+  if (E.lendoLocal) return aviso('Ainda abrindo fotos', 'Espere terminar de abrir as fotos anteriores e tente de novo.');
+  lerPendrive(fotos);
+}
+
+/** Lê o que foi arrastado para a janela, entrando nas pastas. */
+async function arquivosSoltos(dt) {
+  // as entradas precisam ser pegas antes de qualquer await, enquanto o evento ainda vale
+  const entradas = [...(dt.items || [])].map((i) => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+  if (!entradas.length) return [...(dt.files || [])];
+  const saida = [];
+  const ler = async (ent) => {
+    if (ent.isFile) saida.push(await new Promise((ok, falha) => ent.file(ok, falha)));
+    else if (ent.isDirectory) {
+      const leitor = ent.createReader();
+      for (;;) {
+        const lote = await new Promise((ok, falha) => leitor.readEntries(ok, falha));
+        if (!lote.length) break;
+        for (const x of lote) await ler(x);
+      }
+    }
+  };
+  for (const ent of entradas) await ler(ent).catch(() => {});
+  return saida;
 }
 
 async function lerPendrive(arquivos) {
@@ -370,7 +437,7 @@ function cartao(foto) {
     const f = formatoDe(foto);
     // foto de documento: o cartão mostra a folha inteira, com a mesma foto em todas as janelas
     if (f.modelo?.repetir) pintarFolha(canvas, f.modelo, f.mascara, f.modelo.janelas.map(() => ({ img: foto.mini, foto })), 520);
-    else pintarPrevia(canvas, foto.mini, foto, f, bordaDe(foto), 420);
+    else pintarPrevia(canvas, foto.mini, foto, f, bordaDe(foto), LARG_CARTAO);
     selo.textContent = f.nome;
     selo.hidden = E.cfg.formatos.length < 2;
     alerta.hidden = dpiEfetivo(foto, f, bordaDe(foto)) >= DPI_MINIMO;
@@ -388,9 +455,12 @@ function atualizarResumo() {
   $('#resumo-total').textContent = comPreco ? brl(total) : '';
   $('#resumo-total').hidden = !comPreco;
   $('#revelar').disabled = !E.fotos.length;
+  $('#pedido-vazio').hidden = !BALCAO || E.fotos.length > 0 || !!E.lendoLocal;
 }
 
 /* — editor de enquadramento — */
+
+let editorAberto = null;
 
 function abrirEditor(foto) {
   let img = foto.mini;
@@ -427,6 +497,8 @@ function abrirEditor(foto) {
     dicaFolha.hidden = !f.modelo?.repetir;
     if (f.modelo?.repetir) dicaFolha.textContent = `A mesma foto sai nas ${f.modelo.janelas.length} janelas da folha. Ajuste aqui uma vez só.`;
     modoPreencher.textContent = f.modelo ? 'Preencher a janela' : 'Preencher o papel';
+    escrita.hidden = !f.polaroid;
+    if (f.polaroid) marcarEscrita();
     chipsTamanho(chips, foto.formato, (novo) => {
       foto.formato = novo.id;
       pintar();
@@ -460,6 +532,17 @@ function abrirEditor(foto) {
     pintar();
   });
   for (const ev of ['pointerup', 'pointercancel']) canvas.addEventListener(ev, (e) => dedos.delete(e.pointerId));
+  // roda do mouse = zoom
+  canvas.addEventListener(
+    'wheel',
+    (e) => {
+      if (foto.modo !== 'preencher') return;
+      e.preventDefault();
+      foto.zoom *= e.deltaY < 0 ? 1.08 : 1 / 1.08;
+      pintar();
+    },
+    { passive: false },
+  );
 
   zoom.addEventListener('input', () => {
     foto.zoom = Number(zoom.value);
@@ -474,6 +557,35 @@ function abrirEditor(foto) {
     pintar();
   });
 
+  // — escrita da polaroid —
+  foto.legenda = foto.legenda || novaLegenda();
+  const leg = foto.legenda;
+  const campoTexto = el('input', { type: 'text', class: 'campo-texto', maxlength: '60', placeholder: 'Escreva uma mensagem (opcional)', value: leg.texto, 'aria-label': 'Texto da polaroid' });
+  campoTexto.addEventListener('input', () => {
+    leg.texto = campoTexto.value;
+    pintar();
+  });
+  const opcao = (rotulo, aoEscolher, extra = {}) => el('button', { type: 'button', class: 'af-chip', onclick: () => { aoEscolher(); pintar(); }, ...extra }, rotulo);
+  const chipsLetra = LETRAS.map((l) => opcao(l.nome, () => (leg.letra = l.id), { class: 'af-chip letra', style: `font-family:${l.familia};font-weight:${l.peso}`, 'data-v': l.id }));
+  const chipsTamLetra = TAMANHOS_LETRA.map(([id, nome]) => opcao(nome, () => (leg.tamanho = id), { 'data-v': id }));
+  const amostra = (cor, nome, aoEscolher) => el('button', { type: 'button', class: 'amostra', title: nome, 'aria-label': nome, style: `background:${cor}`, 'data-v': cor, onclick: () => { aoEscolher(); pintar(); } });
+  const chipsCor = CORES_LETRA.map(([cor, nome]) => amostra(cor, nome, () => (leg.cor = cor)));
+  const chipsMoldura = MOLDURAS.map(([cor, nome]) =>
+    amostra(cor, `Moldura ${nome.toLowerCase()}`, () => {
+      // moldura escura com letra preta não aparece: troca para branca (e o contrário)
+      if (cor === '#1d1d1d' && leg.cor === '#1d2b2a') leg.cor = '#ffffff';
+      if (cor !== '#1d1d1d' && leg.cor === '#ffffff') leg.cor = '#1d2b2a';
+      leg.moldura = cor;
+    }),
+  );
+  const marcar = (lista, valor) => lista.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === valor)));
+  function marcarEscrita() {
+    marcar(chipsLetra, leg.letra);
+    marcar(chipsTamLetra, leg.tamanho);
+    marcar(chipsCor, leg.cor);
+    marcar(chipsMoldura, leg.moldura);
+  }
+
   const dicaFolha = el('p', { class: 'pequeno' });
   const botaoPapel = botao('Papel em pé ou deitado', {
     iconeNome: 'trocar',
@@ -483,6 +595,15 @@ function abrirEditor(foto) {
     },
   });
   const grupo = (rotulo, ...filhos) => el('div', { class: 'editor-grupo' }, el('span', { class: 'rotulo' }, rotulo), ...filhos);
+  const escrita = el(
+    'div',
+    { class: 'escrita' },
+    grupo('Escrita da polaroid', campoTexto),
+    grupo('Letra', el('div', { class: 'chips' }, chipsLetra)),
+    grupo('Tamanho da letra', el('div', { class: 'chips' }, chipsTamLetra)),
+    grupo('Cor da letra', el('div', { class: 'chips' }, chipsCor)),
+    grupo('Moldura', el('div', { class: 'chips' }, chipsMoldura)),
+  );
   const painel = el(
     'div',
     { class: 'editor-painel' },
@@ -507,6 +628,7 @@ function abrirEditor(foto) {
         botaoPapel,
       ),
     ),
+    escrita,
     grupo('Cópias', qtd),
     dicaFolha,
     alerta,
@@ -530,6 +652,7 @@ function abrirEditor(foto) {
     classe: 'modal-editor',
     aoFechar: () => {
       aberto = false;
+      if (editorAberto === m) editorAberto = null;
       observador.disconnect();
       img = null;
       if (E.fotos.includes(foto)) {
@@ -541,7 +664,9 @@ function abrirEditor(foto) {
     },
   });
   observador.observe(palco);
+  editorAberto = m;
   pintar();
+  if (BALCAO && formatoDe(foto).polaroid) campoTexto.focus();
   // troca a miniatura pelo original assim que carregar, para a prévia ficar nítida no zoom
   carregarImagem(urlOriginal(foto))
     .then((original) => {
@@ -657,14 +782,16 @@ async function revelar() {
   const urls = [];
   irPara('imprimindo');
   progresso(0, 'Preparando suas fotos', 'Só um instante.');
+  await carregarLetras();
   try {
     const pedido = await api('/api/pedidos', {
       metodo: 'POST',
       corpo: {
         borda: E.borda,
+        cliente: BALCAO ? $('#cliente').value : '',
         itens: plano.map((p) => {
           if (p.repetida) return { modelo: p.fmt.id, copias: p.repetida.copias, nome: p.repetida.nome };
-          if (p.folha) return { modelo: p.fmt.id, unidades: p.folha.length };
+          if (p.folha) return { modelo: p.fmt.id, unidades: p.folha.length, textos: p.fmt.polaroid ? p.folha.map((f) => f.legenda?.texto || '') : undefined };
           return { formato: p.fmt.id, copias: p.foto.copias, nome: p.foto.nome };
         }),
       },
@@ -678,7 +805,8 @@ async function revelar() {
       let vezes = 1;
       if (p.folha) {
         const modelo = p.fmt.modelo;
-        if (!mascaras.has(modelo.id)) mascaras.set(modelo.id, await carregarImagem(`/modelos/${modelo.arquivo}`));
+        // a polaroid não tem arquivo de gabarito: o cartão é desenhado pelo programa
+        if (!mascaras.has(modelo.id)) mascaras.set(modelo.id, modelo.arquivo ? await carregarImagem(`/modelos/${modelo.arquivo}`) : null);
         const originais = new Map(); // a mesma foto pode ocupar as duas janelas
         const unidades = [];
         for (const f of p.folha) {
@@ -744,6 +872,13 @@ function mostrarPronto(pedido) {
   const balcao = $('#pronto-balcao');
   balcao.hidden = !(E.cfg.mostrarPrecos && pedido.total > 0);
   balcao.textContent = balcao.hidden ? '' : `Total ${brl(pedido.total)} — pague no balcão.`;
+  if (BALCAO) {
+    const cliente = $('#cliente').value.trim();
+    $('#pronto-texto').textContent = `${E.cfg.imprimir ? 'Enviado para a impressora' : 'Fotos salvas na pasta de pedidos'}${cliente ? ` — ${cliente}` : ''}.`;
+    $('#pronto-volta').textContent = '';
+    irPara('pronto');
+    return;
+  }
   irPara('pronto');
   let resta = 30;
   const tique = () => {
@@ -759,7 +894,7 @@ function mostrarPronto(pedido) {
 
 let perguntaAberta = null;
 setInterval(() => {
-  if (!E.cfg || perguntaAberta || E.ocupado) return;
+  if (BALCAO || !E.cfg || perguntaAberta || E.ocupado) return;
   if (E.tela !== 'fotos' && E.tela !== 'pedido') return;
   if (Date.now() - E.ultimoToque < E.cfg.ociosoSeg * 1000) return;
   let resta = 20;
@@ -812,11 +947,53 @@ aplicarIcones();
 $('.tela.inicio').addEventListener('click', comecar);
 $('#cancelar').addEventListener('click', () => {
   if (!E.fotos.length) return reiniciar();
+  if (BALCAO) {
+    return aviso('Começar um novo pedido?', 'As fotos abertas saem da lista. Os arquivos no computador não são apagados.', [
+      ['Continuar este', null],
+      ['Novo pedido', reiniciar],
+    ]);
+  }
   aviso('Recomeçar do zero?', 'As fotos enviadas serão apagadas do totem.', [
     ['Continuar aqui', null],
     ['Recomeçar', reiniciar],
   ]);
 });
+for (const id of ['#abrir-fotos', '#abrir-pasta']) {
+  $(id).addEventListener('change', (e) => {
+    const arquivos = [...e.target.files];
+    e.target.value = '';
+    abrirArquivos(arquivos);
+  });
+}
+if (BALCAO) {
+  // arrastar fotos ou pastas para qualquer lugar da janela
+  const temArquivos = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  let dentro = 0;
+  window.addEventListener('dragenter', (e) => {
+    if (!temArquivos(e) || !E.sessao) return;
+    e.preventDefault();
+    dentro++;
+    $('#soltar').hidden = false;
+  });
+  window.addEventListener('dragover', (e) => temArquivos(e) && e.preventDefault());
+  window.addEventListener('dragleave', () => {
+    if (--dentro <= 0) {
+      dentro = 0;
+      $('#soltar').hidden = true;
+    }
+  });
+  window.addEventListener('drop', async (e) => {
+    if (!temArquivos(e)) return;
+    e.preventDefault();
+    dentro = 0;
+    $('#soltar').hidden = true;
+    if (!E.sessao || E.ocupado) return;
+    abrirArquivos(await arquivosSoltos(e.dataTransfer));
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && editorAberto) editorAberto.fechar();
+  });
+}
 $('#continuar').addEventListener('click', () => {
   montarPedido();
   irPara('pedido');
@@ -849,9 +1026,12 @@ for (const logo of $$('.topo-logo, .inicio-logo')) {
 }
 
 for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, tocou, { passive: true });
-window.addEventListener('contextmenu', (e) => e.preventDefault());
+if (!BALCAO) window.addEventListener('contextmenu', (e) => e.preventDefault());
 window.addEventListener('dragstart', (e) => e.preventDefault());
 
-carregarConfig()
-  .then(() => irPara('inicio'))
-  .catch(() => aviso('O totem não respondeu', 'Confira se o servidor está aberto e toque para tentar de novo.', [['Tentar de novo', () => location.reload()]]));
+if (BALCAO) comecar();
+else {
+  carregarConfig()
+    .then(() => irPara('inicio'))
+    .catch(() => aviso('O totem não respondeu', 'Confira se o servidor está aberto e toque para tentar de novo.', [['Tentar de novo', () => location.reload()]]));
+}

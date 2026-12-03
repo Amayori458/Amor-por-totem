@@ -148,6 +148,8 @@ export function ehPaisagem(foto) {
 
 /** Moldura em mm: o papel deitado ou em pé, e a área útil descontando a borda branca. */
 export function moldura(formato, foto, bordaMm = 0) {
+  // polaroid: a moldura é o cartão inteiro e a área da foto é a janela quadrada
+  if (formato.cartao) return { largura: formato.largura, altura: formato.altura, borda: 0, util: [formato.cartao.l, formato.cartao.a], deitada: false };
   // produtos com gabarito (ímã, bolinha) têm janela de orientação fixa; fotos comuns seguem a foto
   const deitada = formato.deitadaFixa ?? ehPaisagem(foto);
   const largura = deitada ? formato.altura : formato.largura;
@@ -213,6 +215,17 @@ export function desenharFoto(ctx, img, foto, x, y, W, H, forma = 'retangulo') {
 
 /** Pinta a prévia (papel inteiro, com a borda branca se houver) num canvas de `larguraPx`. */
 export function pintarPrevia(canvas, img, foto, formato, bordaMm, larguraPx) {
+  if (formato.polaroid) {
+    // o cartão inteiro, com a moldura e a escrita, do jeito que sai impresso
+    const modelo = formato.modelo;
+    const c = modelo.cartoes[0];
+    const px = larguraPx / c.l;
+    canvas.width = Math.round(larguraPx);
+    canvas.height = Math.round(c.a * px);
+    const ctx = canvas.getContext('2d');
+    desenharCartao(ctx, modelo, 0, { img, foto }, px, -c.x * px, -c.y * px);
+    return moldura(formato, foto);
+  }
   const m = moldura(formato, foto, bordaMm);
   const px = larguraPx / m.largura;
   canvas.width = Math.round(larguraPx);
@@ -270,6 +283,22 @@ export async function renderizarImpressao(img, foto, formato, bordaMm, dpi) {
 export function formatoDoModelo(modelo) {
   const mmPorPx = modelo.folha.largura / modelo.mascara.largura;
   const j = modelo.janelas[0];
+  if (modelo.polaroid) {
+    const c = modelo.cartoes[0];
+    return {
+      id: modelo.id,
+      nome: modelo.nome,
+      preco: modelo.preco,
+      largura: c.l * mmPorPx,
+      altura: c.a * mmPorPx,
+      deitadaFixa: false,
+      forma: 'retangulo',
+      ampliacao: 1,
+      polaroid: true,
+      cartao: { l: j.l * mmPorPx, a: j.a * mmPorPx },
+      modelo,
+    };
+  }
   const l = j.l * mmPorPx;
   const a = j.a * mmPorPx;
   return {
@@ -292,6 +321,10 @@ export function formatoDoModelo(modelo) {
  * `unidades[i]` = { img, foto } da janela i (janela sem foto fica branca).
  */
 export function desenharFolha(ctx, modelo, mascara, unidades, px, ox = 0, oy = 0) {
+  if (modelo.polaroid) {
+    modelo.janelas.forEach((_j, i) => unidades[i] && desenharCartao(ctx, modelo, i, unidades[i], px, ox, oy));
+    return;
+  }
   modelo.janelas.forEach((j, i) => {
     const u = unidades[i];
     if (!u) return;
@@ -306,6 +339,98 @@ export function desenharFolha(ctx, modelo, mascara, unidades, px, ox = 0, oy = 0
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   if (mascara) ctx.drawImage(mascara, ox, oy, modelo.mascara.largura * px, modelo.mascara.altura * px);
+}
+
+/* ───────────── Polaroid com escrita ───────────── */
+
+/** Letras da escrita: família, peso e uma escala para todas parecerem do mesmo tamanho. */
+export const LETRAS = [
+  { id: 'manuscrita', nome: 'Manuscrita', familia: 'Caveat', peso: 600, escala: 1.2 },
+  { id: 'cursiva', nome: 'Cursiva', familia: '"Dancing Script"', peso: 600, escala: 1.0 },
+  { id: 'simples', nome: 'Simples', familia: 'Figtree', peso: 600, escala: 0.85 },
+  { id: 'classica', nome: 'Clássica', familia: 'Fraunces', peso: 600, escala: 0.85 },
+];
+export const CORES_LETRA = [
+  ['#1d2b2a', 'Preta'],
+  ['#5a6b6a', 'Cinza'],
+  ['#be202f', 'Vermelha'],
+  ['#16706e', 'Turquesa'],
+  ['#ffffff', 'Branca'],
+];
+export const MOLDURAS = [
+  ['#ffffff', 'Branca'],
+  ['#1d1d1d', 'Preta'],
+  ['#f3ead8', 'Creme'],
+];
+export const TAMANHOS_LETRA = [
+  ['P', 'Pequena', 0.3],
+  ['M', 'Média', 0.42],
+  ['G', 'Grande', 0.56],
+];
+export const novaLegenda = () => ({ texto: '', letra: 'manuscrita', cor: '#1d2b2a', moldura: '#ffffff', tamanho: 'M' });
+
+/** Carrega as letras antes de desenhar (o canvas não espera a fonte chegar). */
+export function carregarLetras() {
+  return Promise.all(LETRAS.map((l) => document.fonts.load(`${l.peso} 40px ${l.familia}`))).catch(() => {});
+}
+
+/**
+ * Escreve a legenda centralizada na área (x, y, w, h): começa no tamanho escolhido e, se não
+ * couber, quebra em duas linhas e diminui até caber.
+ */
+export function desenharLegenda(ctx, legenda, x, y, w, h) {
+  const texto = String(legenda?.texto || '').replace(/\s+/g, ' ').trim();
+  if (!texto) return;
+  const letra = LETRAS.find((l) => l.id === legenda.letra) || LETRAS[0];
+  const alvo = (TAMANHOS_LETRA.find((t) => t[0] === legenda.tamanho) || TAMANHOS_LETRA[1])[2];
+  const fonte = (t) => `${letra.peso} ${t}px ${letra.familia}, cursive`;
+  const ALTURA_LINHA = 1.12;
+  const linhasPara = (t) => {
+    ctx.font = fonte(t);
+    if (ctx.measureText(texto).width <= w) return [texto];
+    const palavras = texto.split(' ');
+    let melhor = null;
+    for (let i = 1; i < palavras.length; i++) {
+      const par = [palavras.slice(0, i).join(' '), palavras.slice(i).join(' ')];
+      const larg = Math.max(...par.map((p) => ctx.measureText(p).width));
+      if (!melhor || larg < melhor.larg) melhor = { par, larg };
+    }
+    return melhor && melhor.larg <= w ? melhor.par : null;
+  };
+  ctx.save();
+  let tam = h * alvo * letra.escala;
+  let linhas = linhasPara(tam);
+  while ((!linhas || linhas.length * tam * ALTURA_LINHA > h) && tam > h * 0.14) {
+    tam *= 0.93;
+    linhas = linhasPara(tam);
+  }
+  linhas = linhas || [texto];
+  ctx.font = fonte(tam);
+  ctx.fillStyle = legenda.cor || '#1d2b2a';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const lh = tam * ALTURA_LINHA;
+  const y0 = y + h / 2 - ((linhas.length - 1) * lh) / 2;
+  linhas.forEach((l, i) => ctx.fillText(l, x + w / 2, y0 + i * lh, w));
+  ctx.restore();
+}
+
+/**
+ * Desenha o cartão `i` de uma folha de polaroid: moldura na cor escolhida, a foto na janela
+ * quadrada e a escrita embaixo. `px` = pixels de destino por px do gabarito.
+ */
+export function desenharCartao(ctx, modelo, i, unidade, px, ox = 0, oy = 0) {
+  const c = modelo.cartoes[i];
+  const j = modelo.janelas[i];
+  const t = modelo.textos[i];
+  const legenda = unidade.foto.legenda || novaLegenda();
+  ctx.save();
+  ctx.fillStyle = legenda.moldura || '#ffffff';
+  ctx.fillRect(ox + c.x * px, oy + c.y * px, c.l * px, c.a * px);
+  ctx.restore();
+  const ajuste = limitarAjuste({ ...unidade.foto }, j.l * px, j.a * px);
+  desenharFoto(ctx, unidade.img, ajuste, ox + j.x * px, oy + j.y * px, j.l * px, j.a * px);
+  desenharLegenda(ctx, legenda, ox + t.x * px, oy + t.y * px, t.l * px, t.a * px);
 }
 
 /** Prévia da folha inteira (deitada, como no gabarito) num canvas de `larguraPx`. */

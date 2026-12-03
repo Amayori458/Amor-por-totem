@@ -158,6 +158,9 @@ test('reconhece imagens pelo conteúdo e monta os argumentos do navegador', () =
   const totem = argsNavegador('totem', 'http://localhost:3000/');
   assert.ok(totem.includes('--kiosk') && totem.includes('--kiosk-printing'));
   assert.equal(argsNavegador('teste', 'x').includes('--kiosk-printing'), false);
+  const balcao = argsNavegador('computador', 'http://localhost:3000/');
+  assert.ok(balcao.includes('--app=http://localhost:3000/'));
+  assert.equal(balcao.some((a) => a.startsWith('--kiosk')), false);
 });
 
 test('impressoras: lê a resposta do Windows e escolhe a ASK-400 sozinho', () => {
@@ -215,7 +218,10 @@ test('impressão direta: papel pela medida e leitura da resposta do Windows', as
     assert.deepEqual(r.grupos.map((g) => [g.formato, g.fase, g.codigo]), [['10x15', 'preparo', 'sem-windows']]);
     const { token } = (await req('/api/admin/entrar', { metodo: 'POST', corpo: { pin: '864213' } })).dados;
     const d = (await req('/api/admin/diagnostico', { admin: token })).dados;
-    assert.ok(d.itens.some((i) => i.titulo === 'Programa do totem' && i.estado === 'ok'));
+    assert.ok(d.itens.some((i) => i.titulo === 'Programa' && i.estado === 'ok'));
+    // o "fluxo completo" acima usou o totem, então a verificação passa a conferir o envio pelo celular
+    // (sem o totem, esses itens não aparecem — conferido no teste do balcão de ponta a ponta)
+    assert.ok(d.itens.some((i) => i.titulo === 'Fotos pelo 4G/5G'));
     assert.ok(d.itens.some((i) => i.titulo === 'Impressora' && i.estado === 'aviso'));
     assert.equal((await req('/api/admin/diagnostico')).status, 401);
   }
@@ -228,6 +234,7 @@ test('produtos com gabarito: ímã e bolinha entram no pedido como folhas, com p
     ['bolinha', 2, 'elipse', false],
     ['3x4-8', 8, 'retangulo', true],
     ['3x4-5x7', 5, 'retangulo', true],
+    ['polaroid', 2, 'retangulo', false],
   ]);
   // fotos 3x4: janelas de 35 x 45 mm que não se sobrepõem; no "3x4 + 5x7" a grande é a metade direita
   for (const m of cfg0.modelos.filter((x) => x.repetir)) {
@@ -252,7 +259,7 @@ test('produtos com gabarito: ímã e bolinha entram no pedido como folhas, com p
       assert.ok(j.x + j.l <= m.mascara.largura, m.id);
       assert.ok(j.y + j.a <= m.mascara.altura, m.id);
     }
-    assert.equal((await req(`/modelos/${m.arquivo}`)).status, 200);
+    if (m.arquivo) assert.equal((await req(`/modelos/${m.arquivo}`)).status, 200);
   }
   // ímã: janelas de 65 x 90 mm
   const ima = cfg0.modelos[0];
@@ -269,6 +276,7 @@ test('produtos com gabarito: ímã e bolinha entram no pedido como folhas, com p
     ['bolinha', 'Bolinha de Natal', 0, false, 2],
     ['3x4-8', '3x4 com 8 fotos', 0, true, 8],
     ['3x4-5x7', '3x4 + 5x7', 0, true, 5],
+    ['polaroid', 'Polaroid com escrita', 0, true, 2],
   ]);
 
   // 3 ímãs = 1 folha cheia + 1 folha com uma janela; mais 2 fotos 10x15 a 2,50
@@ -295,4 +303,36 @@ test('produtos com gabarito: ímã e bolinha entram no pedido como folhas, com p
   const g3 = (await req('/api/admin/pedidos', { admin: token })).dados.pedidos.find((x) => x.id === p3.id);
   assert.deepEqual(g3.itens.map((i) => [i.arquivo, i.formatoNome, i.copias, i.preco, i.unidades]), [['001_3x4-8_2x.jpg', '3x4 com 8 fotos', 2, 15, undefined]]);
   assert.equal(g3.totalCopias, 2);
+});
+
+test('balcão: pedido sem QR Code nem túnel, com nome do cliente e polaroid com escrita', async () => {
+  const s = (await req('/api/sessoes?modo=computador', { metodo: 'POST' })).dados;
+  assert.equal(s.urlEnvio, '');
+  assert.equal(s.viaInternet, false);
+  assert.equal((await req(`/api/sessoes/${s.id}`)).dados.urlEnvio, '');
+  // a tela do balcão é a página principal; o totem continua em /totem
+  assert.equal((await req('/')).status, 200);
+  assert.equal((await req('/totem')).status, 200);
+
+  // polaroid: cartão de 75 x 100 mm (meia folha), foto quadrada de 66 mm e escrita embaixo, tudo dentro do cartão
+  const pol = (await req('/api/config')).dados.modelos.find((m) => m.id === 'polaroid');
+  const mm = pol.folha.largura / pol.mascara.largura;
+  assert.equal(pol.arquivo, null);
+  pol.cartoes.forEach((c, i) => {
+    const j = pol.janelas[i];
+    const t = pol.textos[i];
+    assert.deepEqual([Math.round(c.l * mm), Math.round(c.a * mm)], [75, 100]);
+    assert.deepEqual([Math.round(j.l * mm), Math.round(j.a * mm)], [66, 66]);
+    assert.ok(j.x >= c.x && j.x + j.l <= c.x + c.l && j.y >= c.y);
+    assert.ok(t.y >= j.y + j.a, 'a escrita fica abaixo da foto');
+    assert.ok(t.y + t.a <= c.y + c.a && t.x >= c.x && t.x + t.l <= c.x + c.l, 'a escrita cabe no cartão');
+    assert.ok(Math.round(t.a * mm) >= 18, 'espaço de escrita com pelo menos 1,8 cm de altura');
+  });
+  assert.equal(pol.cartoes[0].x + pol.cartoes[0].l, pol.cartoes[1].x); // dois cartões lado a lado, sem sobra
+
+  const p = (await req('/api/pedidos', { metodo: 'POST', corpo: { cliente: '  Maria da Silva  ', itens: [{ modelo: 'polaroid', unidades: 2, textos: ['Feliz Natal!', 'x'.repeat(200), 'a mais'] }] } })).dados;
+  const { token } = (await req('/api/admin/entrar', { metodo: 'POST', corpo: { pin: '864213' } })).dados;
+  const g = (await req('/api/admin/pedidos', { admin: token })).dados.pedidos.find((x) => x.id === p.id);
+  assert.equal(g.cliente, 'Maria da Silva');
+  assert.deepEqual(g.itens.map((i) => [i.arquivo, i.unidades, i.textos.length, i.textos[0], i.textos[1].length]), [['001_polaroid_2un.jpg', 2, 2, 'Feliz Natal!', 60]]);
 });

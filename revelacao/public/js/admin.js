@@ -158,7 +158,7 @@ async function carregarPedidos() {
     return [...m].map(([nome, n]) => `${n}× ${nome}`).join(' · ');
   };
   tabela.replaceChildren(
-    el('thead', {}, el('tr', {}, ...['Nº', 'Quando', 'Cópias', 'Total', 'Situação', ''].map((t, i) => el('th', { class: i === 3 ? 'num' : '' }, t)))),
+    el('thead', {}, el('tr', {}, ...['Nº', 'Quando', 'Cliente', 'Cópias', 'Total', 'Situação', ''].map((t, i) => el('th', { class: i === 4 ? 'num' : '' }, t)))),
     el(
       'tbody',
       {},
@@ -168,6 +168,7 @@ async function carregarPedidos() {
           {},
           el('td', {}, el('strong', {}, String(p.numero).padStart(4, '0'))),
           el('td', {}, dataHora(p.criado)),
+          el('td', {}, p.cliente || '—'),
           el('td', {}, `${porTamanho(p)}${p.borda ? ' · com borda' : ''}`),
           el('td', { class: 'num' }, p.total > 0 ? brl(p.total) : '—'),
           el('td', { class: `estado ${p.status === 'recebendo' ? 'incompleto' : ''}` }, ESTADOS[p.status] || p.status),
@@ -183,7 +184,7 @@ async function carregarPedidos() {
                 iconeNome: 'lixo',
                 'aria-label': 'Apagar pedido',
                 onclick: () =>
-                  modal(`Apagar o pedido ${String(p.numero).padStart(4, '0')}?`, 'Os arquivos das fotos deste pedido serão apagados do totem.', [
+                  modal(`Apagar o pedido ${String(p.numero).padStart(4, '0')}?`, 'Os arquivos das fotos deste pedido serão apagados deste computador.', [
                     ['Cancelar', null],
                     ['Apagar', () => adm(`/api/admin/pedidos/${p.id}`, { metodo: 'DELETE' }).then(carregarPedidos).catch(falhou)],
                   ]),
@@ -277,7 +278,9 @@ function montarForm() {
             const medida = `${cm(j.l)} × ${cm(j.a)} cm${j.forma === 'elipse' ? ' (redonda)' : ''}`;
             const iguais = m.janelas.filter((x) => x.l === j.l && x.a === j.a).length;
             const maior = m.janelas.find((x) => x.l !== j.l);
-            const descricao = `${iguais} de ${medida}${maior ? ` + 1 de ${cm(maior.l)} × ${cm(maior.a)} cm` : ''} · ${m.repetir ? 'mesma foto, preço por folha' : 'uma foto por janela, preço por unidade'}`;
+            const descricao = m.polaroid
+              ? `${m.janelas.length} cartões de ${cm(m.cartoes[0].l)} × ${cm(m.cartoes[0].a)} cm, foto de ${medida} e escrita · preço por unidade`
+              : `${iguais} de ${medida}${maior ? ` + 1 de ${cm(maior.l)} × ${cm(maior.a)} cm` : ''} · ${m.repetir ? 'mesma foto, preço por folha' : 'uma foto por janela, preço por unidade'}`;
             const tr = el(
               'tr',
               {},
@@ -303,13 +306,13 @@ function montarForm() {
       'Pedido',
       '',
       chave('mostrarPrecos', 'Mostrar preços e total (pagamento no balcão)', c.mostrarPrecos),
-      el('small', {}, 'O totem nunca cobra. Com esta opção ligada, ele só mostra o total para o cliente pagar no balcão.'),
+      el('small', {}, 'O programa nunca cobra. Com esta opção ligada, ele só mostra o total para o cliente pagar no balcão.'),
       el('div', { class: 'dupla' }, campo('Máximo de fotos por pedido', numero('maxFotos', c.maxFotos, { min: '1', max: '500' })), campo('Máximo de cópias por foto', numero('maxCopias', c.maxCopias, { min: '1', max: '99' }))),
       chave('permitirBorda', 'Oferecer borda branca', c.permitirBorda),
       el('div', { class: 'dupla' }, campo('Largura da borda (mm)', numero('bordaMm', c.bordaMm, { min: '0', max: '20', step: '0.5' })), campo('Voltar ao início sem toque (s)', numero('ociosoSeg', c.ociosoSeg, { min: '30', max: '900' }))),
     ),
     bloco(
-      'Receber fotos',
+      'Fotos pelo celular (só no totem)',
       '',
       chave('internet', 'Receber pelo 4G/5G do cliente (sem Wi-Fi da loja)', c.internet),
       el('small', { id: 'estado-tunel' }, textoTunel()),
@@ -399,7 +402,7 @@ function textoTunel() {
     conectando: 'Conectando à internet… o QR Code usa o Wi-Fi da loja enquanto isso.',
     baixando: 'Baixando o programa do túnel (só na primeira vez)…',
     erro: `Sem conexão no momento (${t.erro}). O totem tenta de novo sozinho e usa o Wi-Fi da loja enquanto isso.`,
-    desligado: 'Ligando…',
+    desligado: dados.totemEmUso ? 'Ligando…' : 'Liga sozinho quando a tela do totem for aberta. No balcão não é usado.',
   }[t.estado];
 }
 
@@ -457,7 +460,7 @@ function desenharImpressoras(r) {
   const lista = $('#imp-lista');
   $('#imp-preferencias').hidden = !r.windows;
   if (!r.windows) {
-    resumo.textContent = 'Este computador não é Windows: o totem imprime na impressora padrão do sistema.';
+    resumo.textContent = 'Este computador não é Windows: o programa imprime na impressora padrão do sistema.';
     lista.replaceChildren();
     return;
   }
@@ -467,7 +470,7 @@ function desenharImpressoras(r) {
     return;
   }
   const emUso = r.impressoras.find((i) => i.padrao);
-  resumo.textContent = emUso ? `O totem imprime em: ${emUso.nome}.` : 'Nenhuma impressora está como padrão. Toque em “Usar esta” na impressora de fotos.';
+  resumo.textContent = emUso ? `O programa imprime em: ${emUso.nome}.` : 'Nenhuma impressora está como padrão. Toque em “Usar esta” na impressora de fotos.';
   lista.replaceChildren(
     ...r.impressoras.map((i) =>
       el(
@@ -569,6 +572,20 @@ async function imprimirTeste() {
 
 aplicarIcones();
 montarPin();
+for (const voltar of $$('a.voltar')) {
+  let destino = '/';
+  try {
+    if (document.referrer && new URL(document.referrer).pathname.startsWith('/totem')) destino = '/totem';
+  } catch {}
+  voltar.href = destino;
+  voltar.addEventListener('click', (e) => {
+    // aberto pelo botão "Painel" do balcão: só fecha esta janela, o pedido continua na outra
+    if (window.opener && !window.opener.closed) {
+      e.preventDefault();
+      window.close();
+    }
+  });
+}
 for (const b of $$('#abas .af-chip')) b.addEventListener('click', () => trocarAba(b.dataset.aba));
 $('#atualizar').addEventListener('click', () => carregarPedidos().catch(falhou));
 $('#pasta').addEventListener('click', () => adm('/api/admin/pasta', { metodo: 'POST', corpo: {} }).catch(falhou));
@@ -579,9 +596,9 @@ $('#imp-atualizar').addEventListener('click', () => carregarImpressoras().catch(
 $('#imp-preferencias').addEventListener('click', () => adm('/api/admin/impressora/preferencias', { metodo: 'POST' }).catch(falhou));
 $('#teclado').addEventListener('click', () => adm('/api/admin/teclado', { metodo: 'POST' }).catch(falhou));
 $('#encerrar').addEventListener('click', () =>
-  modal('Fechar o totem?', 'O navegador e o servidor serão encerrados. Para abrir de novo, use o atalho “Iniciar-Totem”.', [
+  modal('Fechar o programa?', 'A janela de revelação e o servidor serão encerrados. Para abrir de novo, use o atalho “Iniciar-Revelacao”.', [
     ['Cancelar', null],
-    ['Fechar totem', () => adm('/api/admin/encerrar', { metodo: 'POST' }).then(() => document.body.replaceChildren(el('p', { class: 'vazio t-lead' }, 'Totem encerrado. Você já pode fechar esta janela.'))).catch(falhou)],
+    ['Fechar programa', () => adm('/api/admin/encerrar', { metodo: 'POST' }).then(() => document.body.replaceChildren(el('p', { class: 'vazio t-lead' }, 'Programa encerrado. Você já pode fechar esta janela.'))).catch(falhou)],
   ]),
 );
 

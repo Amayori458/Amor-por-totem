@@ -199,3 +199,41 @@ img { -webkit-user-drag: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ───────────── Balcão: revelação pelo computador (mouse e teclado) ───────────── */
+html[data-modo="computador"] { font-size: 14px; }
+html[data-modo="computador"] body.totem { -webkit-user-select: auto; user-select: auto; }
+html[data-modo="computador"] .etapas,
+html[data-modo="computador"] #mais-fotos { display: none; }
+html[data-modo="totem"] .balcao,
+html[data-modo="totem"] #status-pedido { display: none !important; }
+.balcao { display: flex; align-items: center; gap: .7rem; margin-left: auto; }
+.campo-cliente { display: flex; align-items: center; gap: .7rem; }
+.campo-cliente input, .campo-texto {
+  height: 3.2rem; padding: 0 1rem; font: 400 1.1rem/1 var(--font-sans); color: var(--ink);
+  background: var(--surface-raised); border: 1.5px solid var(--line-strong); border-radius: var(--radius-md);
+}
+.campo-cliente input { width: 18rem; }
+.campo-texto { width: 100%; }
+.campo-cliente input:focus-visible, .campo-texto:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-ring); border-color: var(--turquesa-deep); }
+html[data-modo="computador"] .grade-cartoes { grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); }
+html[data-modo="computador"] .cartao-foto { cursor: pointer; }
+html[data-modo="computador"] .cartao:hover { box-shadow: var(--shadow-lg); }
+/* a área vazia e a grade ocupam o mesmo lugar */
+.pedido > .ferramentas { grid-row: 1; }
+.pedido > .dica { grid-row: 2; }
+.pedido > .grade-cartoes, .pedido > .pedido-vazio { grid-row: 3; grid-column: 1; }
+.pedido > .barra { grid-row: 4; }
+.pedido-vazio { margin: 0 2rem 2rem; border: 2px dashed var(--line-strong); border-radius: var(--radius-lg); display: grid; place-content: center; justify-items: center; gap: 1rem; text-align: center; color: var(--ink-muted); padding: 2rem; }
+.pedido-vazio .icone { width: 6rem; height: 6rem; color: var(--turquesa-deep); opacity: .5; }
+.pedido-vazio .t-title { color: var(--ink); }
+.barra-resumo .status:empty { display: none; }
+.soltar { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: #10302fcc; pointer-events: none; }
+.soltar > div { display: grid; justify-items: center; gap: 1rem; padding: 3rem 4rem; border: 3px dashed #fff; border-radius: var(--radius-lg); color: #fff; font: 600 1.8rem/1.2 var(--font-display); }
+.soltar .icone { width: 4rem; height: 4rem; }
+
+/* escrita da polaroid no ajuste */
+.escrita { display: grid; gap: 1rem; padding: 1rem; border-radius: var(--radius-md); background: var(--surface-soft); }
+.totem .editor-painel .af-chip.letra { font-size: 1.45rem; padding: 0 1.1rem; }
+.amostra { width: 2.6rem; height: 2.6rem; padding: 0; border-radius: 50%; border: 2px solid var(--line-strong); cursor: pointer; }
+.amostra[aria-pressed="true"] { box-shadow: var(--focus-ring); border-color: var(--turquesa-deep); }

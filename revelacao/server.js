@@ -1,14 +1,15 @@
 'use strict';
 /*
- * Totem de revelação de fotos — Amor por Fotos
+ * Revelação de fotos — Amor por Fotos
  * Servidor local sem dependências (Node 18+).
  *
- *   node server.js            só o servidor
- *   node server.js --totem    servidor + navegador em tela cheia, imprimindo sem diálogo
- *   node server.js --teste    servidor + navegador em janela normal (mostra o diálogo de impressão)
+ *   node server.js              só o servidor
+ *   node server.js --computador servidor + janela do balcão (revelação pelo computador)
+ *   node server.js --totem      servidor + totem em tela cheia, imprimindo sem diálogo (para depois)
+ *   node server.js --teste      servidor + totem em janela normal (mostra o diálogo de impressão)
  */
 if (Number(process.versions.node.split('.')[0]) < 18) {
-  console.error(`Este totem precisa do Node.js 18 ou mais novo (encontrado: ${process.versions.node}). Baixe em https://nodejs.org`);
+  console.error(`Este programa precisa do Node.js 18 ou mais novo (encontrado: ${process.versions.node}). Baixe em https://nodejs.org`);
   process.exit(1);
 }
 
@@ -119,9 +120,25 @@ const PADRAO = {
       preco: 0,
       ativo: true,
     },
+    {
+      // Sem arquivo de gabarito: o cartão é desenhado pelo programa. Cada cartão ocupa meia folha
+      // 10x15 (7,5 x 10 cm): moldura de 4,5 mm, foto quadrada de 6,6 cm e a escrita embaixo.
+      id: 'polaroid',
+      nome: 'Polaroid com escrita',
+      arquivo: null,
+      polaroid: true,
+      mascara: { largura: 1772, altura: 1181 },
+      folha: { largura: 150, altura: 100 },
+      papel: { largura: 102, altura: 152 },
+      cartoes: [0, 886].map((x) => ({ x, y: 0, l: 886, a: 1181 })),
+      janelas: [0, 886].map((x) => ({ x: x + 53, y: 53, l: 780, a: 780, forma: 'retangulo' })),
+      textos: [0, 886].map((x) => ({ x: x + 53, y: 857, l: 780, a: 253 })),
+      preco: 0,
+      ativo: true,
+    },
   ],
   mostrarPrecos: false,
-  maxFotos: 100,
+  maxFotos: 300,
   maxCopias: 20,
   ociosoSeg: 120,
   pendrive: true,
@@ -481,7 +498,7 @@ async function criarPedido(dados) {
           recebido: false,
         };
       }
-      // folha de ímã, bolinha…: o preço é por unidade, ou seja, por janela preenchida
+      // folha de ímã, bolinha, polaroid…: o preço é por unidade, ou seja, por janela preenchida
       const unidades = inteiro(it.unidades, 1, m.janelas.length, m.janelas.length);
       return {
         n,
@@ -493,6 +510,7 @@ async function criarPedido(dados) {
         altura: m.papel.altura,
         copias: 1,
         unidades,
+        ...(m.polaroid && Array.isArray(it.textos) ? { textos: it.textos.slice(0, unidades).map((t) => texto(t, 60)) } : {}),
         preco: Math.round(m.preco * unidades * 100) / 100,
         recebido: false,
       };
@@ -519,6 +537,7 @@ async function criarPedido(dados) {
     id,
     numero: numeroPedido,
     criado: new Date().toISOString(),
+    cliente: texto(dados.cliente, 60),
     status: 'recebendo',
     borda,
     itens,
@@ -634,12 +653,16 @@ function argsNavegador(modo, url) {
       url,
     ];
   }
+  if (modo === 'computador') {
+    // janela própria, sem barra de endereço; a impressão direta pelo Windows não precisa de modo quiosque
+    return [`--app=${url}`, '--start-maximized', `--user-data-dir=${path.join(DADOS, 'navegador-balcao')}`, ...comuns];
+  }
   return [`--user-data-dir=${path.join(DADOS, 'navegador-teste')}`, '--new-window', ...comuns, url];
 }
 
 function abrirNavegador(modo) {
   const exe = acharNavegador();
-  const url = `http://localhost:${PORTA}/`;
+  const url = `http://localhost:${PORTA}/${modo === 'computador' ? '' : 'totem'}`;
   if (!exe) {
     console.log(`\n[aviso] Não encontrei o Chrome nem o Edge. Abra manualmente: ${url}`);
     return;
@@ -797,6 +820,13 @@ function rodarScript(arquivo, ambiente = {}, tempoMs = 60000) {
   });
 }
 
+/** Liga o que só o totem usa (o túnel para o 4G). O balcão nunca abre o túnel. */
+let totemEmUso = false;
+function ativarTotem() {
+  totemEmUso = true;
+  if (config.internet) iniciarTunel();
+}
+
 /** O script responde uma linha JSON; qualquer outra coisa conta como falha antes de imprimir. */
 function interpretarResposta(saida) {
   const linhas = String(saida).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
@@ -871,9 +901,9 @@ async function diagnostico() {
     const prova = path.join(DADOS, `prova-${novoId(4)}.tmp`);
     await fsp.writeFile(prova, 'ok');
     await fsp.rm(prova, { force: true });
-    item('Programa do totem', 'ok', `Funcionando. Os pedidos ficam em ${DIR_PEDIDOS}`);
+    item('Programa', 'ok', `Funcionando. Os pedidos ficam em ${DIR_PEDIDOS}`);
   } catch (e) {
-    item('Programa do totem', 'erro', `Não consigo gravar na pasta de dados (${e.message}).`, 'Coloque a pasta do totem em um lugar onde o usuário do Windows possa gravar, como C:\\Totem.');
+    item('Programa', 'erro', `Não consigo gravar na pasta de dados (${e.message}).`, 'Coloque a pasta do programa em um lugar onde o usuário do Windows possa gravar, como C:\\Revelacao.');
   }
 
   const nav = acharNavegador();
@@ -916,6 +946,8 @@ async function diagnostico() {
     }
   }
 
+  // envio pelo celular só interessa quando o totem está em uso
+  if (!totemEmUso) return { pronto: !itens.some((i) => i.estado === 'erro'), itens };
   const t = estadoTunel();
   if (config.enderecoPublico) item('Fotos pelo 4G/5G', 'ok', `O QR Code usa o endereço fixo ${config.enderecoPublico}.`);
   else if (!config.internet) item('Fotos pelo 4G/5G', 'aviso', 'Desligado: o celular do cliente precisa estar no Wi-Fi da loja.', 'Ligue em Configurações → Receber fotos.');
@@ -1091,7 +1123,7 @@ const TIPOS = {
   '.woff2': 'font/woff2',
   '.txt': 'text/plain; charset=utf-8',
 };
-const PAGINAS = { '/': 'index.html', '/enviar': 'enviar.html', '/admin': 'admin.html' };
+const PAGINAS = { '/': 'index.html', '/totem': 'index.html', '/enviar': 'enviar.html', '/admin': 'admin.html' };
 const SEGURANCA = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
@@ -1133,26 +1165,30 @@ async function estatico(req, res, caminho) {
  */
 const PUBLICA = true;
 const rotas = [
-  ['GET', /^\/api\/config$/, async (req, res) => {
+  ['GET', /^\/api\/config$/, async (req, res, _p, url) => {
     exigirLocal(req); // traz a senha do Wi-Fi da loja: só a tela do totem pode ler
+    if (url.searchParams.get('modo') === 'totem') ativarTotem(); // a tela do totem abriu: já prepara o túnel
     json(res, 200, configPublica());
   }],
   ['GET', /^\/api\/ping$/, async (req, res) => json(res, 200, { totem: true }), PUBLICA],
 
   /* — sessão: criada pelo totem, alimentada pelo celular — */
-  ['POST', /^\/api\/sessoes$/, async (req, res) => {
+  ['POST', /^\/api\/sessoes$/, async (req, res, _p, url) => {
     exigirLocal(req);
+    // balcão: as fotos vêm do próprio computador, sem QR Code nem túnel
+    const balcao = url.searchParams.get('modo') === 'computador';
+    if (!balcao) ativarTotem();
     const id = novoId();
     await fsp.mkdir(dirSessao(id), { recursive: true });
-    sessoes.set(id, { id, criada: Date.now(), vista: Date.now(), conectado: false, enviando: 0, fotos: [] });
-    json(res, 201, { id, urlEnvio: urlEnvio(id), viaInternet: viaInternet() });
+    sessoes.set(id, { id, balcao, criada: Date.now(), vista: Date.now(), conectado: false, enviando: 0, fotos: [] });
+    json(res, 201, { id, urlEnvio: balcao ? '' : urlEnvio(id), viaInternet: !balcao && viaInternet() });
   }],
   ['GET', /^\/api\/sessoes\/([a-f0-9]{24})$/, async (req, res, [id]) => {
     exigirLocal(req);
     const s = pegarSessao(id);
     json(res, 200, {
-      urlEnvio: urlEnvio(id), // muda sozinho quando o túnel conecta ou cai
-      viaInternet: viaInternet(),
+      urlEnvio: s.balcao ? '' : urlEnvio(id), // muda sozinho quando o túnel conecta ou cai
+      viaInternet: !s.balcao && viaInternet(),
       conectado: s.conectado,
       pendentes: s.enviando + s.fotos.filter((f) => !f.pronta).length,
       fotos: s.fotos.filter((f) => f.pronta).map(({ id: fid, nome, w, h }) => ({ id: fid, nome, w, h })),
@@ -1283,14 +1319,14 @@ const rotas = [
   ['GET', /^\/api\/admin\/config$/, async (req, res) => {
     exigirAdmin(req);
     const { pin, ...resto } = config;
-    json(res, 200, { config: resto, pinPadrao: !pin, enderecos: enderecos(), porta: PORTA, portaInternet: PORTA_INTERNET, urlBase: urlBase(), tunel: estadoTunel(), pastaPedidos: DIR_PEDIDOS, plataforma: process.platform });
+    json(res, 200, { config: resto, pinPadrao: !pin, enderecos: enderecos(), porta: PORTA, portaInternet: PORTA_INTERNET, urlBase: urlBase(), tunel: estadoTunel(), totemEmUso, pastaPedidos: DIR_PEDIDOS, plataforma: process.platform });
   }],
   ['PUT', /^\/api\/admin\/config$/, async (req, res) => {
     exigirAdmin(req);
     config = limparConfig(await lerJsonCorpo(req), config);
     await gravarJson(ARQ_CONFIG, config);
-    if (config.internet) iniciarTunel();
-    else pararTunel();
+    if (!config.internet) pararTunel();
+    else if (totemEmUso) iniciarTunel();
     const { pin, ...resto } = config;
     json(res, 200, { config: resto, urlBase: urlBase(), tunel: estadoTunel() });
   }],
@@ -1452,10 +1488,10 @@ async function iniciar() {
   await limpar().catch(() => {});
   setInterval(() => limpar().catch(() => {}), 30 * 60 * 1000).unref();
 
-  const modo = ARGS.has('--totem') ? 'totem' : ARGS.has('--teste') ? 'teste' : null;
+  const modo = ARGS.has('--totem') ? 'totem' : ARGS.has('--teste') ? 'teste' : ARGS.has('--computador') ? 'computador' : null;
   servidor.on('error', (e) => {
     if (e.code === 'EADDRINUSE') {
-      console.log(`\nA porta ${PORTA} já está em uso — o totem provavelmente já está aberto.`);
+      console.log(`\nA porta ${PORTA} já está em uso — o programa provavelmente já está aberto.`);
       if (modo) abrirNavegador(modo);
       else process.exitCode = 1;
       return;
@@ -1464,24 +1500,19 @@ async function iniciar() {
     process.exit(1);
   });
   servidor.listen(PORTA, '0.0.0.0', () => {
-    const e = enderecos();
-    console.log('\n  Amor por Fotos — Totem de revelação');
+    console.log('\n  Amor por Fotos — Revelação de fotos');
     console.log('  ───────────────────────────────────');
-    console.log(`  Tela do totem:   http://localhost:${PORTA}/`);
+    console.log(`  Balcão:          http://localhost:${PORTA}/`);
     console.log(`  Painel (PIN):    http://localhost:${PORTA}/admin`);
-    if (config.enderecoPublico) console.log(`  QR do celular:   ${config.enderecoPublico}`);
-    else if (config.internet) console.log('  QR do celular:   pela internet (4G/5G) — conectando o túnel...');
-    else if (e.length) console.log(`  QR do celular:   ${e[0].url}  (${e[0].nome}, mesmo Wi-Fi)`);
-    else console.log('  QR do celular:   sem rede — conecte o totem à internet ou ao Wi-Fi');
+    console.log(`  Totem (depois):  http://localhost:${PORTA}/totem`);
     console.log(`  Pedidos salvos:  ${DIR_PEDIDOS}`);
     if (!config.pin) console.log('  PIN do painel:   1234 (troque no painel)');
     console.log('\n  Deixe esta janela aberta. Para encerrar: feche-a ou use o painel.\n');
     if (modo) abrirNavegador(modo);
   });
   servidorInternet.on('error', (e) => console.log(`[aviso] porta ${PORTA_INTERNET} (internet) indisponível: ${e.message}`));
-  servidorInternet.listen(PORTA_INTERNET, '127.0.0.1', () => {
-    if (config.internet) iniciarTunel();
-  });
+  // o túnel do 4G só abre quando a tela do totem é usada (ativarTotem)
+  servidorInternet.listen(PORTA_INTERNET, '127.0.0.1');
   prepararImpressora();
 }
 

@@ -1,6 +1,6 @@
-# Amor por Fotos — Totem
+# Amor por Fotos — Revelação
 
-> **Totem de revelação pronto para instalar:** a pasta [`totem/`](totem/README.md) tem o sistema completo para o monitor touch (envio pelo celular por QR Code usando o 4G/5G do cliente, escolha de tamanho e cópias, impressão direta na Fujifilm ASK-400, painel do lojista). Baixe a pasta para o Windows do totem e dê dois cliques em `Iniciar-Teste.bat`. Não tem pagamento e não precisa de `npm install`.
+> **Revelação de fotos pronta para instalar:** a pasta [`revelacao/`](revelacao/README.md) tem o programa para revelar fotos pelo computador do balcão (abrir fotos e pastas, tamanhos da Fujifilm ASK-400, polaroid com escrita, ímã, bolinha de Natal, fotos 3x4, impressão direta e painel). Baixe a pasta para o Windows e dê dois cliques em `Iniciar-Revelacao.bat`. Não tem pagamento e não precisa de `npm install`. O modo totem (tela touch com envio pelo celular) continua no mesmo programa, para depois: `Iniciar-Totem.bat`.
 >
 > Os arquivos na raiz (`package.json`, `vite.config.ts`, `render.yaml`…) são a configuração do protótipo anterior; o código-fonte dele não está neste repositório.
 
