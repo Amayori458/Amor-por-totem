@@ -474,7 +474,9 @@ export async function renderizarFolha(modelo, mascara, unidades, dpi) {
     W = P.h;
     H = P.w;
   }
-  const px = (modelo.folha.largura * mm) / modelo.mascara.largura; // px do papel por px da máscara
+  // folha maior que o papel (calendário 15x21 em papel 15x20): reduz a folha inteira até caber
+  const fator = Math.min(1, W / (modelo.folha.largura * mm), H / (modelo.folha.altura * mm));
+  const px = (modelo.folha.largura * mm * fator) / modelo.mascara.largura; // px do papel por px da máscara
   const ox = (W - modelo.mascara.largura * px) / 2;
   const oy = (H - modelo.mascara.altura * px) / 2;
   desenharFolha(ctx, modelo, mascara, unidades, px, ox, oy);

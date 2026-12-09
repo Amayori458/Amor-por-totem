@@ -136,6 +136,32 @@ const PADRAO = {
       preco: 0,
       ativo: true,
     },
+    {
+      // duas fotos de 5,5 x 7,5 cm numa folha 10x15 (gabarito de 1795 x 1205 px = 152 x 102 mm)
+      id: '5x7',
+      nome: '5x7 (2 por folha)',
+      arquivo: '5x7.png',
+      mascara: { largura: 1795, altura: 1205 },
+      folha: { largura: 152, altura: 102 },
+      papel: { largura: 102, altura: 152 },
+      janelas: [101, 1000].map((x) => ({ x, y: 160, l: 650, a: 886, forma: 'retangulo' })),
+      preco: 0,
+      ativo: true,
+    },
+    {
+      // Calendário 2027: folha 15x21 com a foto em cima e o calendário embaixo. A ASK-400 não tem
+      // papel 15x21 (o maior é 15x20), então a folha sai inteira em 15x20, reduzida a 96,7%.
+      id: 'calendario-2027',
+      nome: 'Calendário 2027',
+      arquivo: 'calendario-2027.png',
+      repetir: true,
+      mascara: { largura: 1772, altura: 2480 },
+      folha: { largura: 150, altura: 210 },
+      papel: { largura: 152, altura: 203 },
+      janelas: [{ x: 0, y: 0, l: 1772, a: 1279, forma: 'retangulo' }],
+      preco: 0,
+      ativo: true,
+    },
   ],
   mostrarPrecos: false,
   maxFotos: 300,

@@ -494,7 +494,7 @@ function abrirEditor(foto) {
     zoom.value = String(foto.zoom);
     zoom.disabled = foto.modo === 'inteira';
     botaoPapel.hidden = f.deitadaFixa != null; // a janela do gabarito tem orientação fixa
-    dicaFolha.hidden = !f.modelo?.repetir;
+    dicaFolha.hidden = !f.modelo?.repetir || f.modelo.janelas.length < 2;
     if (f.modelo?.repetir) dicaFolha.textContent = `A mesma foto sai nas ${f.modelo.janelas.length} janelas da folha. Ajuste aqui uma vez só.`;
     modoPreencher.textContent = f.modelo ? 'Preencher a janela' : 'Preencher o papel';
     escrita.hidden = !f.polaroid;
@@ -704,7 +704,8 @@ function confirmarPedido() {
   const linhas = [...porFormato.values()].map((g) => {
     let quanto = plural(g.copias, 'cópia', 'cópias');
     if (g.fmt.modelo?.repetir) {
-      quanto = `${plural(g.copias, 'folha', 'folhas')} · ${g.fmt.modelo.janelas.length} fotos em cada`;
+      const n = g.fmt.modelo.janelas.length;
+      quanto = n > 1 ? `${plural(g.copias, 'folha', 'folhas')} · ${n} fotos em cada` : plural(g.copias, 'folha', 'folhas');
     } else if (g.fmt.modelo) {
       const porFolha = g.fmt.modelo.janelas.length;
       const folhas = Math.ceil(g.copias / porFolha);

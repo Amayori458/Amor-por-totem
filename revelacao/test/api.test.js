@@ -235,9 +235,19 @@ test('produtos com gabarito: ímã e bolinha entram no pedido como folhas, com p
     ['3x4-8', 8, 'retangulo', true],
     ['3x4-5x7', 5, 'retangulo', true],
     ['polaroid', 2, 'retangulo', false],
+    ['5x7', 2, 'retangulo', false],
+    ['calendario-2027', 1, 'retangulo', true],
   ]);
+  // 5x7: janelas de 55 x 75 mm; calendário: foto de 150 x 108 mm em cima, folha 15x21 que sai em papel 15x20
+  const px300 = 25.4 / 300;
+  const m5x7 = cfg0.modelos.find((m) => m.id === '5x7');
+  assert.deepEqual(m5x7.janelas.map((j) => [Math.round(j.l * px300), Math.round(j.a * px300)]), [[55, 75], [55, 75]]);
+  assert.equal(Math.round(m5x7.folha.largura / m5x7.mascara.largura * 1000), Math.round(px300 * 1000));
+  const cal = cfg0.modelos.find((m) => m.id === 'calendario-2027');
+  assert.deepEqual([Math.round(cal.janelas[0].l * px300), Math.round(cal.janelas[0].a * px300)], [150, 108]);
+  assert.deepEqual([cal.folha.largura, cal.folha.altura, cal.papel.largura, cal.papel.altura], [150, 210, 152, 203]);
   // fotos 3x4: janelas de 35 x 45 mm que não se sobrepõem; no "3x4 + 5x7" a grande é a metade direita
-  for (const m of cfg0.modelos.filter((x) => x.repetir)) {
+  for (const m of cfg0.modelos.filter((x) => x.id.startsWith('3x4'))) {
     const mmPx = m.folha.largura / m.mascara.largura;
     assert.equal(Math.round(m.janelas[0].l * mmPx), 35, m.id);
     assert.equal(Math.round(m.janelas[0].a * mmPx), 45, m.id);
@@ -277,6 +287,8 @@ test('produtos com gabarito: ímã e bolinha entram no pedido como folhas, com p
     ['3x4-8', '3x4 com 8 fotos', 0, true, 8],
     ['3x4-5x7', '3x4 + 5x7', 0, true, 5],
     ['polaroid', 'Polaroid com escrita', 0, true, 2],
+    ['5x7', '5x7 (2 por folha)', 0, true, 2],
+    ['calendario-2027', 'Calendário 2027', 0, true, 1],
   ]);
 
   // 3 ímãs = 1 folha cheia + 1 folha com uma janela; mais 2 fotos 10x15 a 2,50

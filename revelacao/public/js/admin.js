@@ -263,11 +263,11 @@ function montarForm() {
     bloco(
       'Produtos com foto',
       'largo',
-      el('small', {}, 'O cliente ajusta a posição e o zoom da foto na janela do gabarito. Todos usam papel 10x15 (rolo de 6"). No ímã e na bolinha cada foto ocupa uma janela e o preço é por unidade; nas fotos 3x4 a mesma foto preenche a folha inteira e o preço é por folha.'),
+      el('small', {}, 'O cliente ajusta a posição e o zoom da foto na janela do gabarito. Todos usam o rolo de 6". Na polaroid, no ímã, na bolinha e no 5x7 cada foto ocupa uma janela e o preço é por unidade; nas fotos 3x4 e no calendário a mesma foto preenche a folha e o preço é por folha.'),
       el(
         'table',
         { class: 'formatos', id: 'tabela-modelos' },
-        el('thead', {}, el('tr', {}, ...['Ativo', 'Nome', 'Folha 10x15', 'Preço (R$)'].map((t) => el('th', {}, t)))),
+        el('thead', {}, el('tr', {}, ...['Ativo', 'Nome', 'Na folha', 'Preço (R$)'].map((t) => el('th', {}, t)))),
         el(
           'tbody',
           {},
@@ -278,9 +278,13 @@ function montarForm() {
             const medida = `${cm(j.l)} × ${cm(j.a)} cm${j.forma === 'elipse' ? ' (redonda)' : ''}`;
             const iguais = m.janelas.filter((x) => x.l === j.l && x.a === j.a).length;
             const maior = m.janelas.find((x) => x.l !== j.l);
+            const dims = (o) => [o.largura, o.altura].map((v) => Math.round(v / 10)).sort((x, y) => x - y).join('x');
+            const ondeSai = dims(m.folha) === dims(m.papel) ? `papel ${dims(m.papel)}` : `folha ${dims(m.folha)}, sai em papel ${dims(m.papel)}`;
             const descricao = m.polaroid
-              ? `${m.janelas.length} cartões de ${cm(m.cartoes[0].l)} × ${cm(m.cartoes[0].a)} cm, foto de ${medida} e escrita · preço por unidade`
-              : `${iguais} de ${medida}${maior ? ` + 1 de ${cm(maior.l)} × ${cm(maior.a)} cm` : ''} · ${m.repetir ? 'mesma foto, preço por folha' : 'uma foto por janela, preço por unidade'}`;
+              ? `${m.janelas.length} cartões de ${cm(m.cartoes[0].l)} × ${cm(m.cartoes[0].a)} cm, foto de ${medida} e escrita · ${ondeSai} · preço por unidade`
+              : m.janelas.length === 1
+                ? `foto de ${medida} · ${ondeSai} · preço por folha`
+                : `${iguais} de ${medida}${maior ? ` + 1 de ${cm(maior.l)} × ${cm(maior.a)} cm` : ''} · ${ondeSai} · ${m.repetir ? 'mesma foto, preço por folha' : 'uma foto por janela, preço por unidade'}`;
             const tr = el(
               'tr',
               {},

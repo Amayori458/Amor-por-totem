@@ -55,7 +55,7 @@ Em *Configurações → Impressão → Como imprimir* dá para fixar um dos dois
    | 6" (152 mm) | 10x15 · 15x15 · 15x20 | 102×152 · 152×152 · 152×203 |
    | 5" (127 mm) | 9x13 · 13x13 · 13x18 | 89×127 · 127×127 · 127×178 |
 
-   Todos os produtos (polaroid, ímã, bolinha, 3x4) usam o rolo de 6", em folha 10x15.
+   Todos os produtos usam o rolo de 6": em folha 10x15, e o calendário em 15x20.
 
 4. Na aba **Impressora** do painel, imprima a **página de teste**: a linha vermelha deve ficar rente às quatro bordas.
 
@@ -70,12 +70,15 @@ Se o pedido tiver tamanhos diferentes, o programa manda um trabalho de impressã
 | Bolinha de Natal | 2 janelas redondas de cerca de 68 mm | uma foto por janela | por unidade |
 | 3x4 com 8 fotos | 8 janelas de 35 × 45 mm | a mesma foto nas 8 | por folha |
 | 3x4 + 5x7 | 4 de 35 × 45 mm + 1 de 75 × 100 mm | a mesma foto nas 5 | por folha |
+| 5x7 (2 por folha) | 2 janelas de 55 × 75 mm | uma foto por janela | por unidade |
+| Calendário 2027 | folha 15x21: foto de 150 × 108 mm em cima, calendário embaixo | uma foto | por folha |
 
-- **Polaroid, ímã e bolinha**: cópias = unidades (para a mesma foto nos dois lados de uma bolinha, peça 2 cópias). O programa junta as unidades de 2 em 2.
-- **Fotos 3x4**: o enquadramento vale para a folha inteira; cópias = folhas.
+- **Calendário 2027**: a ASK-400 não tem papel 15x21 (o maior é 15x20), então a folha sai **inteira em papel 15x20, reduzida a 96,7%**, com uns 3 mm de branco de cada lado. Nada do calendário é cortado. Para o ano seguinte, é só mandar o arquivo novo do Photoshop.
+- **Polaroid, ímã, bolinha e 5x7**: cópias = unidades (para a mesma foto nos dois lados de uma bolinha, peça 2 cópias). O programa junta as unidades de 2 em 2.
+- **Fotos 3x4 e calendário**: o enquadramento vale para a folha inteira; cópias = folhas. O cartão do pedido mostra a folha montada.
 - Nome, preço e ligar/desligar de cada produto: *Configurações → Produtos com foto*.
 
-Os gabaritos do ímã, da bolinha e das 3x4 vieram dos arquivos do Photoshop e estão em `public/modelos/` (PNG sem alterações). A polaroid é desenhada pelo programa.
+Os gabaritos vieram dos arquivos do Photoshop e estão em `public/modelos/` (PNG sem alterações; do calendário foi usada só a camada do calendário, sem a foto de exemplo). A polaroid é desenhada pelo programa.
 
 ## Painel
 
