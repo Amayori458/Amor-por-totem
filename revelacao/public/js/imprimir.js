@@ -1,7 +1,7 @@
 /* Impressão pelo navegador. Com o Chrome/Edge aberto pelo "Iniciar-Totem.bat"
    (--kiosk-printing), window.print() manda direto para a impressora padrão do Windows. */
 
-import { api } from './comum.js';
+import { api, plural } from './comum.js';
 
 const LOTE = 25; // folhas por trabalho de impressão
 
@@ -90,18 +90,24 @@ export async function imprimirGrupos(grupos, progresso) {
  * uma função que a monta só se for preciso.
  * Devolve { via: 'windows' | 'navegador' | 'misto', detalhes }.
  */
-export async function imprimirPedido({ pedidoId, grupos, modo = 'auto', progresso }) {
+export async function imprimirPedido({ pedidoId, grupos, modo = 'auto', progresso, itens = null }) {
   let direto = [];
   if (modo !== 'navegador') {
     let r;
     try {
-      r = await api(`/api/pedidos/${pedidoId}/imprimir`, { metodo: 'POST' });
+      r = await api(`/api/pedidos/${pedidoId}/imprimir`, { metodo: 'POST', corpo: itens ? { itens } : {} });
     } catch (e) {
-      r = { ok: false, grupos: [], erro: e.message };
+      // não deu para saber se o programa chegou a mandar algo para a impressora: nada de reimprimir
+      throw Object.assign(new Error(`Não recebi a resposta da impressão (${e.message}).`), { impressao: true });
     }
     direto = r.grupos || [];
-    const depois = direto.find((g) => !g.ok && g.fase === 'impressao');
-    if (depois) throw new Error(`A impressora parou no meio (${depois.erro}).`);
+    // qualquer falha depois de começar a mandar folhas: para tudo e avisa (reimprimir aqui repetiria fotos)
+    const parou = direto.find((g) => !g.ok && g.fase !== 'preparo');
+    if (parou) {
+      const prontos = direto.filter((g) => g.ok).map((g) => `${g.nome}: ${plural(g.total, 'folha enviada', 'folhas enviadas')}`);
+      const quanto = parou.enviadas != null ? `${parou.enviadas} de ${parou.total} folhas de ${parou.nome} foram para a impressora` : `parte das folhas de ${parou.nome} pode ter ido para a impressora`;
+      throw Object.assign(new Error(`A impressão parou: ${quanto} (${parou.erro}).${prontos.length ? ` Já tinham ido: ${prontos.join('; ')}.` : ''}`), { impressao: true });
+    }
     if (r.ok) return { via: 'windows', detalhes: direto };
     if (modo === 'windows') throw new Error(direto.find((g) => !g.ok)?.erro || r.erro || 'A impressão direta não respondeu.');
   }

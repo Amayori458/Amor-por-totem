@@ -70,3 +70,10 @@ body.painel { -webkit-user-select: text; user-select: text; }
 .ver-item.erro .ver-estado { background: var(--coracao); color: var(--on-coracao); }
 .abas .af-chip.pendente::after { content: ""; width: .7rem; height: .7rem; border-radius: 50%; background: var(--coracao); }
 .lista-num { display: grid; gap: .7rem; padding-left: 1.4rem; list-style: decimal; }
+
+/* reimprimir só o que faltou */
+.lista-reimprimir { display: grid; gap: .4rem; max-height: 45vh; overflow: auto; padding: .4rem; border: 1px solid var(--line); border-radius: var(--radius-md); }
+.chave-item { display: flex; align-items: center; gap: .8rem; padding: .5rem .6rem; border-radius: var(--radius-sm); cursor: pointer; }
+.chave-item:hover { background: var(--surface-soft); }
+.chave-item input { width: 1.6rem; height: 1.6rem; accent-color: var(--turquesa-deep); flex: none; }
+.estado.falhou { color: var(--coracao); }

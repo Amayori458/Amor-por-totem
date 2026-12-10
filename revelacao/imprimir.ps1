@@ -1,21 +1,30 @@
 # Imprime fotos direto pelo Windows, sem passar pelo navegador: escolhe a impressora
 # pelo nome e o papel pela medida, entre os papeis que o driver oferece.
 #
+# Cada folha vai num TRABALHO DE IMPRESSAO SEPARADO. Impressoras de sublimacao (como a
+# ASK-400) podem fazer o Windows reiniciar um trabalho do comeco quando algo falha no
+# meio; com uma folha por trabalho, isso nunca repete o pedido inteiro.
+#
 # Entrada (variaveis de ambiente):
 #   TOTEM_IMPRESSORA   nome da impressora (vazio = padrao do Windows)
 #   TOTEM_LARGURA_MM   lado menor do papel, em mm
 #   TOTEM_ALTURA_MM    lado maior do papel, em mm
 #   TOTEM_TRABALHO     arquivo JSON: [{"arquivo":"C:\\...\\001.jpg","copias":2}, ...]
+#   TOTEM_TITULO       nome dos trabalhos na fila do Windows (ex.: "Pedido 0007")
 #   TOTEM_SO_PAPEIS    "1" = so lista os papeis do driver, nao imprime
-# Saida: uma linha JSON. "fase" diz se a falha foi antes ("preparo") ou depois
-# ("impressao") de mandar algo para a impressora.
+# Saida: linhas JSON. Antes de cada folha sai {"enviando":n}; no fim, uma linha com "ok".
+# "fase" diz se a falha foi antes ("preparo") ou depois ("impressao") de mandar algo
+# para a impressora, e "enviadas" quantas folhas ja tinham sido entregues ao Windows.
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $fase = 'preparo'
+$enviadas = 0
+$total = 0
 
 function Responder($dados) {
     $dados | ConvertTo-Json -Compress -Depth 5 | Write-Output
+    [Console]::Out.Flush()
 }
 
 try {
@@ -59,7 +68,8 @@ try {
     foreach ($it in $itens) {
         for ($c = 0; $c -lt [int]$it.copias; $c++) { [void]$fila.Add([string]$it.arquivo) }
     }
-    if ($fila.Count -eq 0) {
+    $total = $fila.Count
+    if ($total -eq 0) {
         Responder @{ ok = $false; fase = $fase; codigo = 'falha'; erro = 'Nenhuma foto para imprimir.' }
         exit 0
     }
@@ -67,20 +77,22 @@ try {
         if (-not (Test-Path -LiteralPath $arquivo)) { throw "Arquivo nao encontrado: $arquivo" }
     }
 
-    $doc.DocumentName = 'Totem Amor por Fotos'
+    $titulo = if ($env:TOTEM_TITULO) { $env:TOTEM_TITULO } else { 'Amor por Fotos' }
     $doc.DefaultPageSettings.PaperSize = $melhor
     $doc.DefaultPageSettings.Landscape = $false
     $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0, 0, 0, 0)
     $doc.OriginAtMargins = $false
+    # uma copia por trabalho: as copias pedidas ja estao na fila, uma folha cada
+    $doc.PrinterSettings.Copies = 1
     # sem a janelinha "Imprimindo..."
     $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
 
-    $script:indice = 0
+    $script:atual = $null
     $script:falha = $null
     $doc.add_PrintPage({
         param($remetente, $e)
         try {
-            $img = [System.Drawing.Image]::FromFile($fila[$script:indice])
+            $img = [System.Drawing.Image]::FromFile($script:atual)
             try {
                 $pagina = $e.PageBounds
                 # foto e papel na mesma orientacao
@@ -101,14 +113,22 @@ try {
         } catch {
             $script:falha = $_.Exception.Message
         }
-        $script:indice++
-        $e.HasMorePages = ($script:indice -lt $fila.Count) -and ($null -eq $script:falha)
+        # uma folha por trabalho
+        $e.HasMorePages = $false
     })
 
-    $fase = 'impressao'
-    $doc.Print()
-    if ($null -ne $script:falha) { throw $script:falha }
-    Responder @{ ok = $true; impressora = $nome; papel = [string]$melhor.PaperName; folhas = $fila.Count }
+    foreach ($arquivo in $fila) {
+        $script:atual = $arquivo
+        $script:falha = $null
+        $doc.DocumentName = "$titulo - folha $($enviadas + 1) de $total"
+        # a partir daqui algo pode ja estar na impressora: nada de reimprimir automaticamente
+        $fase = 'impressao'
+        Responder @{ enviando = $enviadas + 1; total = $total }
+        $doc.Print()
+        if ($null -ne $script:falha) { throw $script:falha }
+        $enviadas++
+    }
+    Responder @{ ok = $true; impressora = $nome; papel = [string]$melhor.PaperName; folhas = $enviadas; enviadas = $enviadas; total = $total }
 } catch {
-    Responder @{ ok = $false; fase = $fase; codigo = 'falha'; erro = [string]$_.Exception.Message }
+    Responder @{ ok = $false; fase = $fase; codigo = 'falha'; erro = [string]$_.Exception.Message; enviadas = $enviadas; total = $total }
 }

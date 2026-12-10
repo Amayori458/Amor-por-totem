@@ -203,6 +203,9 @@ test('impressão direta: papel pela medida e leitura da resposta do Windows', as
   assert.deepEqual(interpretarResposta('aviso qualquer\r\n{"ok":true,"papel":"(4x6)","folhas":3}\r\n'), { ok: true, papel: '(4x6)', folhas: 3 });
   // script que nem chegou a rodar (erro de sintaxe, PowerShell ausente): falha ANTES de imprimir,
   // que é o que libera a impressão de reserva pelo navegador
+  // o script começou a mandar folhas e parou sem dizer como terminou: incerto (o programa não reimprime)
+  const incerto = interpretarResposta('{"enviando":1,"total":38}\r\n{"enviando":7,"total":38}\r\n');
+  assert.deepEqual([incerto.ok, incerto.fase, incerto.enviadas, incerto.total], [false, 'incerto', 6, 38]);
   for (const lixo of ['', 'ParserError: At line:3', '{"sem":"ok"}']) {
     const r = interpretarResposta(lixo);
     assert.equal(r.ok, false);
@@ -224,6 +227,16 @@ test('impressão direta: papel pela medida e leitura da resposta do Windows', as
     assert.ok(d.itens.some((i) => i.titulo === 'Fotos pelo 4G/5G'));
     assert.ok(d.itens.some((i) => i.titulo === 'Impressora' && i.estado === 'aviso'));
     assert.equal((await req('/api/admin/diagnostico')).status, 401);
+    // reimprimir só alguns itens: os outros nem entram na resposta
+    const p2 = (await req('/api/pedidos', { metodo: 'POST', corpo: { itens: [{ formato: '10x15', copias: 1 }, { formato: '13x18', copias: 2 }] } })).dados;
+    await req(`/api/pedidos/${p2.id}/itens/1`, { metodo: 'PUT', bruto: JPG });
+    await req(`/api/pedidos/${p2.id}/itens/2`, { metodo: 'PUT', bruto: JPG });
+    const so2 = (await req(`/api/pedidos/${p2.id}/imprimir`, { metodo: 'POST', corpo: { itens: [2] } })).dados;
+    assert.deepEqual(so2.grupos.map((g) => [g.formato, g.total]), [['13x18', 2]]);
+    // pedido que parou na impressão fica marcado, com o motivo
+    await req(`/api/pedidos/${p2.id}/concluir`, { metodo: 'POST', corpo: { falhou: true, erro: 'A impressão parou: 6 de 38 folhas' } });
+    const g2 = (await req('/api/admin/pedidos', { admin: token })).dados.pedidos.find((x) => x.id === p2.id);
+    assert.deepEqual([g2.status, g2.erro], ['falhou', 'A impressão parou: 6 de 38 folhas']);
   }
 });
 

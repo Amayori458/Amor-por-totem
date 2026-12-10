@@ -784,8 +784,9 @@ async function revelar() {
   irPara('imprimindo');
   progresso(0, 'Preparando suas fotos', 'Só um instante.');
   await carregarLetras();
+  let pedido = null;
   try {
-    const pedido = await api('/api/pedidos', {
+    pedido = await api('/api/pedidos', {
       metodo: 'POST',
       corpo: {
         borda: E.borda,
@@ -852,6 +853,16 @@ async function revelar() {
     mostrarPronto(pedido);
   } catch (e) {
     E.ocupado = false;
+    if (e.impressao && pedido) {
+      // já pode ter saído folha: o pedido fica salvo e a reimpressão é escolhida no Painel, folha a folha
+      await api(`/api/pedidos/${pedido.id}/concluir`, { metodo: 'POST', corpo: { falhou: true, erro: e.message } }).catch(() => {});
+      const numero = String(pedido.numero).padStart(4, '0');
+      const oQueFazer = BALCAO
+        ? `As fotos estão salvas no pedido nº ${numero}. Confira a impressora e a fila de impressão do Windows; depois, no Painel → Pedidos → Reimprimir, marque só o que faltou.`
+        : 'Chame um atendente: as fotos ficaram salvas no pedido.';
+      aviso('A impressão parou', `${e.message} ${oQueFazer}`, BALCAO ? [['Novo pedido', reiniciar], ['Abrir o Painel', () => { window.open('/admin', '_blank'); reiniciar(); }]] : [['Entendi', reiniciar]]);
+      return;
+    }
     irPara('pedido');
     aviso('Não consegui revelar', `${e.message} Suas fotos continuam aqui.`, [
       ['Voltar', null],

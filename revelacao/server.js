@@ -856,11 +856,36 @@ function ativarTotem() {
 /** O script responde uma linha JSON; qualquer outra coisa conta como falha antes de imprimir. */
 function interpretarResposta(saida) {
   const linhas = String(saida).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  try {
-    const r = JSON.parse(linhas[linhas.length - 1]);
+  let enviando = null;
+  for (const linha of linhas) {
+    let r;
+    try {
+      r = JSON.parse(linha);
+    } catch {
+      continue;
+    }
     if (r && typeof r === 'object' && typeof r.ok === 'boolean') return r;
-  } catch {}
+    if (r && typeof r === 'object' && Number.isInteger(r.enviando)) enviando = r;
+  }
+  if (enviando) {
+    // o script chegou a mandar folha para a impressora e parou sem dizer como terminou (travou,
+    // passou do tempo, foi fechado): não dá para saber o que saiu, então NÃO se reimprime nada
+    return {
+      ok: false,
+      fase: 'incerto',
+      codigo: 'sem-resposta',
+      erro: 'o Windows não confirmou o fim da impressão',
+      enviadas: enviando.enviando - 1,
+      total: enviando.total,
+    };
+  }
   return { ok: false, fase: 'preparo', codigo: 'sem-resposta', erro: 'O Windows não respondeu ao pedido de impressão.' };
+}
+
+/** Registro das impressões em dados/impressao.log (uma linha por tentativa), para investigar problemas. */
+function registrarImpressao(dados) {
+  const linha = JSON.stringify({ quando: new Date().toISOString(), ...dados });
+  fsp.appendFile(path.join(DADOS, 'impressao.log'), linha + '\n').catch(() => {});
 }
 
 /** Papel do driver que serve para um tamanho do totem (mesma regra do imprimir.ps1: até 8 mm de folga). */
@@ -883,8 +908,8 @@ async function papeisDoDriver() {
   return r.ok && Array.isArray(r.papeis) ? r.papeis : null;
 }
 
-/** Imprime uma lista de arquivos [{arquivo, copias}] num tamanho de papel. */
-async function imprimirDireto(formato, arquivos) {
+/** Imprime uma lista de arquivos [{arquivo, copias}] num tamanho de papel (uma folha por trabalho). */
+async function imprimirDireto(formato, arquivos, titulo = 'Amor por Fotos') {
   if (!NO_WINDOWS) return { ok: false, fase: 'preparo', codigo: 'sem-windows', erro: 'A impressão direta só existe no Windows.' };
   const trabalho = path.join(DADOS, `trabalho-${novoId(6)}.json`);
   await fsp.writeFile(trabalho, JSON.stringify(arquivos));
@@ -892,8 +917,9 @@ async function imprimirDireto(formato, arquivos) {
     const folhas = arquivos.reduce((s, a) => s + a.copias, 0);
     const saida = await rodarScript(
       'imprimir.ps1',
-      { TOTEM_IMPRESSORA: config.impressora, TOTEM_LARGURA_MM: String(formato.largura), TOTEM_ALTURA_MM: String(formato.altura), TOTEM_TRABALHO: trabalho, TOTEM_SO_PAPEIS: '' },
-      60000 + folhas * 15000,
+      { TOTEM_IMPRESSORA: config.impressora, TOTEM_LARGURA_MM: String(formato.largura), TOTEM_ALTURA_MM: String(formato.altura), TOTEM_TRABALHO: trabalho, TOTEM_TITULO: titulo, TOTEM_SO_PAPEIS: '' },
+      // folga larga: a sublimação leva uns 10 s por folha e o driver pode segurar o envio enquanto imprime
+      120000 + folhas * 60000,
     );
     return interpretarResposta(saida);
   } finally {
@@ -901,20 +927,39 @@ async function imprimirDireto(formato, arquivos) {
   }
 }
 
-/** Manda um pedido inteiro, um trabalho por tamanho de papel. */
-async function imprimirPedido(pedido) {
+/** Manda um pedido (ou só os itens escolhidos), agrupado por tamanho de papel. */
+async function imprimirPedido(pedido, escolhidos = null) {
   const grupos = new Map();
-  for (const item of pedido.itens.filter((i) => i.recebido)) {
+  const quais = Array.isArray(escolhidos) && escolhidos.length ? new Set(escolhidos.map(Number)) : null;
+  for (const item of pedido.itens.filter((i) => i.recebido && (!quais || quais.has(i.n)))) {
     const g = grupos.get(item.formato) || { formato: item.formato, nome: item.formatoNome, largura: item.largura, altura: item.altura, arquivos: [] };
     g.arquivos.push({ arquivo: path.join(dirPedido(pedido.id), item.arquivo), copias: item.copias });
     grupos.set(item.formato, g);
   }
   const resultados = [];
+  const numero = String(pedido.numero).padStart(4, '0');
   for (const g of grupos.values()) {
-    const r = await imprimirDireto(g, g.arquivos);
-    resultados.push({ formato: g.formato, nome: g.nome, ok: r.ok, fase: r.fase || '', codigo: r.codigo || '', erro: r.erro || '', papel: r.papel || '', impressora: r.impressora || '' });
+    const r = await imprimirDireto(g, g.arquivos, `Pedido ${numero} ${g.nome}`);
+    const res = {
+      formato: g.formato,
+      nome: g.nome,
+      ok: r.ok,
+      fase: r.fase || '',
+      codigo: r.codigo || '',
+      erro: r.erro || '',
+      papel: r.papel || '',
+      impressora: r.impressora || '',
+      enviadas: Number.isInteger(r.enviadas) ? r.enviadas : null,
+      total: Number.isInteger(r.total) ? r.total : g.arquivos.reduce((s, a) => s + a.copias, 0),
+    };
+    resultados.push(res);
+    registrarImpressao({ pedido: numero, ...(quais ? { itens: [...quais] } : {}), ...res });
+    const como = res.ok ? `${res.total} folha(s) enviadas para ${res.impressora}` : `${res.fase}: ${res.erro}${res.enviadas != null ? ` (${res.enviadas} de ${res.total} folhas enviadas)` : ''}`;
+    console.log(`  [impressão] pedido ${numero}, ${g.nome}: ${como}`);
+    // se algo deu errado depois de começar a imprimir, para aqui: os outros tamanhos ficam para o atendente decidir
+    if (!res.ok && res.fase !== 'preparo') break;
   }
-  return { ok: resultados.length > 0 && resultados.every((r) => r.ok), grupos: resultados };
+  return { ok: resultados.length === grupos.size && resultados.every((r) => r.ok), grupos: resultados };
 }
 
 /* ───────────── Verificação ("está tudo pronto?") ───────────── */
@@ -1314,7 +1359,9 @@ const rotas = [
     exigirLocal(req);
     const corpo = await lerJsonCorpo(req);
     const p = await lerPedido(id);
-    p.status = corpo.impresso === true ? 'impresso' : 'salvo';
+    p.status = corpo.falhou === true ? 'falhou' : corpo.impresso === true ? 'impresso' : 'salvo';
+    if (corpo.falhou === true) p.erro = texto(corpo.erro, 500);
+    else delete p.erro;
     p.via = ['windows', 'navegador', 'misto'].includes(corpo.via) ? corpo.via : '';
     p.concluido = new Date().toISOString();
     await gravarPedido(p);
@@ -1322,7 +1369,8 @@ const rotas = [
   }],
   ['POST', /^\/api\/pedidos\/([\d_-]+)\/imprimir$/, async (req, res, [id]) => {
     exigirLocal(req);
-    json(res, 200, await imprimirPedido(await lerPedido(id)));
+    const corpo = await lerJsonCorpo(req);
+    json(res, 200, await imprimirPedido(await lerPedido(id), corpo.itens));
   }],
 
   /* — painel do lojista — */

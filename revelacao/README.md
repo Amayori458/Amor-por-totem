@@ -59,7 +59,9 @@ Em *Configurações → Impressão → Como imprimir* dá para fixar um dos dois
 
 4. Na aba **Impressora** do painel, imprima a **página de teste**: a linha vermelha deve ficar rente às quatro bordas.
 
-Se o pedido tiver tamanhos diferentes, o programa manda um trabalho de impressão para cada tamanho. Prefere imprimir por outro programa? Desligue *Imprimir automaticamente* no painel: as fotos prontas ficam em `dados\pedidos\<data>_<número>\`, uma por arquivo, com o tamanho e as cópias no nome (`001_10x15_2x.jpg`).
+Cada folha vai para a impressora como **um trabalho separado** na fila do Windows (“Pedido 0007 10x15 - folha 3 de 38”). Se algo falhar no meio, o programa **para e avisa quantas folhas foram enviadas** — nunca reimprime sozinho — e o pedido fica no Painel como “Parou na impressão”, para reimprimir só o que faltou. Cada tentativa de impressão fica anotada em `dados\impressao.log`.
+
+Se o pedido tiver tamanhos diferentes, eles saem um tamanho de cada vez. Prefere imprimir por outro programa? Desligue *Imprimir automaticamente* no painel: as fotos prontas ficam em `dados\pedidos\<data>_<número>\`, uma por arquivo, com o tamanho e as cópias no nome (`001_10x15_2x.jpg`).
 
 ## Produtos com foto
 
@@ -96,6 +98,7 @@ Botão **Painel** na barra de cima (abre em outra janela, sem perder o pedido em
 | --- | --- |
 | A janela não abre | A janela preta mostra o motivo. Se disser que a porta já está em uso, o programa já está aberto: o atalho só abre outra janela. |
 | Não imprime | Painel → **Verificação** mostra se a impressora está instalada, ligada e com papel para cada tamanho. Se a página de teste não sair por um caminho, troque em *Configurações → Impressão → Como imprimir* e teste de novo. |
+| A impressora não para / sai foto repetida | **Antes de religar a impressora, limpe a fila do Windows**: *Configurações → Bluetooth e dispositivos → Impressoras → ASK-400 → Abrir fila de impressão → Impressora → Cancelar todos os documentos*. Senão, ao ligar, ela continua o que ficou na fila. Depois, no Painel → Pedidos → **Reimprimir**, desmarque o que já saiu e reimprima só o que faltou. |
 | Sai com margem ou cortado | Papel e “sem margem” nas preferências do driver; medidas do tamanho no painel. |
 | Uma foto não abre | Só JPG, PNG e WebP. Fotos HEIC de iPhone: converta antes, ou envie do iPhone já em JPG. |
 | A letra da polaroid saiu diferente | As letras ficam na pasta `public/fonts`; se ela foi apagada, baixe a pasta do programa de novo. |

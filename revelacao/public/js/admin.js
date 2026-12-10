@@ -131,7 +131,7 @@ function trocarAba(nome) {
 
 /* — pedidos — */
 
-const ESTADOS = { impresso: 'Impresso', salvo: 'Salvo na pasta', recebendo: 'Incompleto' };
+const ESTADOS = { impresso: 'Impresso', salvo: 'Salvo na pasta', recebendo: 'Incompleto', falhou: 'Parou na impressão' };
 const dataHora = (iso) => new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 async function carregarPedidos() {
@@ -171,7 +171,7 @@ async function carregarPedidos() {
           el('td', {}, p.cliente || '—'),
           el('td', {}, `${porTamanho(p)}${p.borda ? ' · com borda' : ''}`),
           el('td', { class: 'num' }, p.total > 0 ? brl(p.total) : '—'),
-          el('td', { class: `estado ${p.status === 'recebendo' ? 'incompleto' : ''}` }, ESTADOS[p.status] || p.status),
+          el('td', { class: `estado ${p.status === 'recebendo' ? 'incompleto' : p.status === 'falhou' ? 'falhou' : ''}`, title: p.erro || null }, ESTADOS[p.status] || p.status),
           el(
             'td',
             {},
@@ -197,13 +197,62 @@ async function carregarPedidos() {
   );
 }
 
+/** Pergunta quais folhas reimprimir (todas marcadas); devolve a lista de itens ou null. */
+function escolherItens(p) {
+  return new Promise((resolve) => {
+    const itens = p.itens.filter((i) => i.recebido);
+    const descr = (i) => {
+      const quanto = i.unidades ? plural(i.unidades, 'unidade', 'unidades') : plural(i.copias, 'cópia', 'cópias');
+      return `${String(i.n).padStart(3, '0')} · ${i.formatoNome} · ${quanto}${i.nome ? ` · ${i.nome}` : ''}${i.textos?.length ? ` · “${i.textos.filter(Boolean).join('”, “')}”` : ''}`;
+    };
+    const caixas = itens.map((i) => el('input', { type: 'checkbox', checked: true, 'data-n': String(i.n) }));
+    const fundo = el('div', { class: 'modal' });
+    const fechar = (valor) => {
+      fundo.remove();
+      resolve(valor);
+    };
+    const marcarTodos = (v) => caixas.forEach((c) => (c.checked = v));
+    fundo.append(
+      el(
+        'div',
+        { class: 'modal-caixa' },
+        el(
+          'div',
+          { class: 'aviso' },
+          el('h2', { class: 't-title' }, `Reimprimir o pedido ${String(p.numero).padStart(4, '0')}`),
+          p.erro && el('p', { class: 'editor-alerta' }, el('span', {}, p.erro)),
+          el('p', {}, 'Desmarque o que já saiu certo. Antes, confira se a fila de impressão do Windows está vazia.'),
+          el('div', { class: 'chips' }, botao('Marcar tudo', { onclick: () => marcarTodos(true) }), botao('Desmarcar tudo', { onclick: () => marcarTodos(false) })),
+          el('div', { class: 'lista-reimprimir' }, itens.map((i, k) => el('label', { class: 'chave-item' }, caixas[k], el('span', {}, descr(i))))),
+          el(
+            'div',
+            { class: 'modal-acoes' },
+            botao('Cancelar', { onclick: () => fechar(null) }),
+            botao('Reimprimir marcadas', {
+              variante: 'primary',
+              iconeNome: 'impressora',
+              onclick: () => {
+                const n = caixas.filter((c) => c.checked).map((c) => Number(c.dataset.n));
+                if (n.length) fechar(n);
+              },
+            }),
+          ),
+        ),
+      ),
+    );
+    $('#modais').append(fundo);
+  });
+}
+
 async function reimprimir(p) {
   const urls = [];
   if (!p.itens.some((i) => i.recebido)) throw new Error('Este pedido não tem fotos gravadas.');
+  const escolhidos = await escolherItens(p);
+  if (!escolhidos) return;
   // só baixa as fotos para o navegador se a impressão direta pelo Windows não resolver
   const montar = async () => {
     const grupos = new Map();
-    for (const item of p.itens.filter((i) => i.recebido)) {
+    for (const item of p.itens.filter((i) => i.recebido && escolhidos.includes(i.n))) {
       const resp = await fetch(`/api/admin/pedidos/${p.id}/itens/${item.n}`, { headers: { 'X-Admin': token } });
       if (!resp.ok) throw Object.assign(new Error('Não encontrei os arquivos deste pedido.'), { status: resp.status });
       const url = URL.createObjectURL(await resp.blob());
@@ -215,7 +264,8 @@ async function reimprimir(p) {
     return [...grupos.values()];
   };
   try {
-    await imprimirPedido({ pedidoId: p.id, grupos: montar, modo: dados.config.modoImpressao });
+    await imprimirPedido({ pedidoId: p.id, grupos: montar, modo: dados.config.modoImpressao, itens: escolhidos });
+    modal('Enviado para a impressora', `${plural(escolhidos.length, 'item reenviado', 'itens reenviados')} do pedido ${String(p.numero).padStart(4, '0')}.`, [['Entendi', null]]);
   } finally {
     for (const u of urls) URL.revokeObjectURL(u);
   }
