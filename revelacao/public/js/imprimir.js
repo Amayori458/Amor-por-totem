@@ -108,6 +108,13 @@ export async function imprimirPedido({ pedidoId, grupos, modo = 'auto', progress
       const quanto = parou.enviadas != null ? `${parou.enviadas} de ${parou.total} folhas de ${parou.nome} foram para a impressora` : `parte das folhas de ${parou.nome} pode ter ido para a impressora`;
       throw Object.assign(new Error(`A impressão parou: ${quanto} (${parou.erro}).${prontos.length ? ` Já tinham ido: ${prontos.join('; ')}.` : ''}`), { impressao: true });
     }
+    const excluida = direto.find((g) => !g.ok && g.codigo === 'impressora-excluida');
+    if (excluida) {
+      throw new Error(
+        `Nada foi impresso: o Windows está removendo a impressora “${excluida.impressora || 'escolhida'}” (normalmente sobram documentos presos na fila dela). ` +
+          'No Windows, abra a fila de impressão da ASK-400 e cancele todos os documentos; depois, no Painel → Impressora, toque em “Atualizar lista” e em “Usar esta” na ASK-400 que estiver funcionando.',
+      );
+    }
     if (r.ok) return { via: 'windows', detalhes: direto };
     if (modo === 'windows') throw new Error(direto.find((g) => !g.ok)?.erro || r.erro || 'A impressão direta não respondeu.');
   }

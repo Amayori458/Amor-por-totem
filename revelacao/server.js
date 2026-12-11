@@ -733,7 +733,7 @@ function abrirNoSistema(alvo) {
 
 const NO_WINDOWS = process.platform === 'win32';
 const PS_UTF8 = '[Console]::OutputEncoding = [Text.Encoding]::UTF8; ';
-const PS_LISTAR = `${PS_UTF8}Get-CimInstance Win32_Printer | Select-Object Name, DriverName, Default, WorkOffline | ConvertTo-Json -Compress`;
+const PS_LISTAR = `${PS_UTF8}Get-CimInstance Win32_Printer | Select-Object Name, DriverName, Default, WorkOffline, ExtendedPrinterStatus | ConvertTo-Json -Compress`;
 // o nome da impressora vai por variável de ambiente: nunca é colado dentro do comando
 const PS_DEFINIR = `${PS_UTF8}$ErrorActionPreference = 'Stop'; ` +
   `Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Windows' -Name 'LegacyDefaultPrinterMode' -Value 1 -Type DWord; ` +
@@ -781,13 +781,17 @@ function interpretarImpressoras(textoJson) {
       driver: typeof i.DriverName === 'string' ? i.DriverName : '',
       padrao: i.Default === true,
       desligada: i.WorkOffline === true,
+      // 16 = "pendente de exclusão": o Windows está removendo esta impressora (fila com documentos presos)
+      excluindo: i.ExtendedPrinterStatus === 16,
       virtual: IMPRESSORA_VIRTUAL.test(i.Name),
     }));
 }
 
 /** Qual impressora o totem deve usar se o lojista ainda não escolheu: a ASK-400, se existir. */
-function impressoraAutomatica(lista) {
-  const foto = lista.find((i) => IMPRESSORA_FOTO.test(i.nome) || IMPRESSORA_FOTO.test(i.driver));
+function impressoraAutomatica(lista, evitar = '') {
+  const fotos = lista.filter((i) => (IMPRESSORA_FOTO.test(i.nome) || IMPRESSORA_FOTO.test(i.driver)) && !i.excluindo && i.nome !== evitar);
+  // prefere a que está ligada
+  const foto = fotos.find((i) => !i.desligada) || fotos[0];
   return foto ? foto.nome : '';
 }
 
@@ -805,7 +809,8 @@ async function prepararImpressora() {
   if (!NO_WINDOWS) return;
   try {
     const lista = await listarImpressoras();
-    const escolhida = lista.find((i) => i.nome === config.impressora);
+    const escolhida = lista.find((i) => i.nome === config.impressora && !i.excluindo);
+    if (config.impressora && !escolhida) console.log(`  [impressora] ${config.impressora} não está disponível (removida ou sendo removida pelo Windows).`);
     const nome = escolhida ? escolhida.nome : impressoraAutomatica(lista);
     if (!nome) {
       const padrao = lista.find((i) => i.padrao);
@@ -945,7 +950,21 @@ async function imprimirPedido(pedido, escolhidos = null) {
   const resultados = [];
   const numero = String(pedido.numero).padStart(4, '0');
   for (const g of grupos.values()) {
-    const r = await imprimirDireto(g, g.arquivos, `Pedido ${numero} ${g.nome}`);
+    let r = await imprimirDireto(g, g.arquivos, `Pedido ${numero} ${g.nome}`);
+    if (!r.ok && r.codigo === 'impressora-excluida' && r.fase === 'preparo') {
+      // nada foi impresso: se houver outra ASK-400 funcionando (o Windows costuma recriá-la como
+      // "(Cópia 1)"), passa a usar ela e tenta uma vez — sem risco de repetir folhas
+      const antiga = r.impressora || config.impressora;
+      const outra = impressoraAutomatica(await listarImpressoras().catch(() => []), antiga);
+      if (outra) {
+        console.log(`  [impressora] ${antiga} foi removida pelo Windows; passando a usar ${outra}.`);
+        registrarImpressao({ pedido: numero, troca: { de: antiga, para: outra } });
+        await definirImpressora(outra).catch(() => {});
+        config.impressora = outra;
+        await gravarJson(ARQ_CONFIG, config).catch(() => {});
+        r = await imprimirDireto(g, g.arquivos, `Pedido ${numero} ${g.nome}`);
+      }
+    }
     const res = {
       formato: g.formato,
       nome: g.nome,
@@ -998,6 +1017,7 @@ async function diagnostico() {
     if (!lista) item('Impressora', 'erro', 'O Windows não respondeu à consulta das impressoras.', 'Feche o totem e abra de novo. Se continuar, reinicie o computador.');
     else if (!lista.length) item('Impressora', 'erro', 'Nenhuma impressora instalada no Windows.', 'Ligue a impressora pelo cabo USB e instale o driver dela.');
     else if (!alvo) item('Impressora', 'erro', 'Nenhuma impressora escolhida.', 'Na aba Impressora, toque em “Usar esta” na impressora de fotos.');
+    else if (alvo.excluindo) item('Impressora', 'erro', `O Windows está removendo a impressora ${alvo.nome} — ela não aceita mais trabalhos.`, 'No Windows, abra a fila dessa impressora e cancele todos os documentos (se não sair, reinicie o computador). Depois, na aba Impressora, toque em “Usar esta” na ASK-400 que estiver funcionando.');
     else if (alvo.desligada) item('Impressora', 'erro', `${alvo.nome} aparece desligada ou sem cabo.`, 'Confira a energia e o cabo USB e toque em “Verificar de novo”.');
     else if (alvo.virtual) item('Impressora', 'aviso', `Em uso: ${alvo.nome}, que não imprime em papel.`, 'Na aba Impressora, toque em “Usar esta” na impressora de fotos.');
     else item('Impressora', 'ok', `${alvo.nome} instalada e ligada.`);

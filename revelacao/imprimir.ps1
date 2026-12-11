@@ -37,6 +37,19 @@ try {
     }
     $nome = $doc.PrinterSettings.PrinterName
 
+    # Impressora "sendo removida" pelo Windows (ExtendedPrinterStatus 16): costuma acontecer quando
+    # a fila ficou com documentos presos e o Windows recriou a impressora com outro nome.
+    # Qualquer trabalho novo nela falha com "A impressora especificada foi excluida".
+    if ($env:TOTEM_SO_PAPEIS -ne '1') {
+        try {
+            $cim = Get-CimInstance Win32_Printer | Where-Object { $_.Name -eq $nome } | Select-Object -First 1
+            if ($cim -and $cim.ExtendedPrinterStatus -eq 16) {
+                Responder @{ ok = $false; fase = $fase; codigo = 'impressora-excluida'; erro = 'O Windows esta removendo esta impressora.'; impressora = $nome; enviadas = 0 }
+                exit 0
+            }
+        } catch {}
+    }
+
     # medidas do driver vem em centesimos de polegada (x 0.254 = mm)
     $papeis = @()
     foreach ($p in $doc.PrinterSettings.PaperSizes) {
@@ -89,8 +102,10 @@ try {
 
     $script:atual = $null
     $script:falha = $null
+    $script:paginou = $false
     $doc.add_PrintPage({
         param($remetente, $e)
+        $script:paginou = $true
         try {
             $img = [System.Drawing.Image]::FromFile($script:atual)
             try {
@@ -120,6 +135,7 @@ try {
     foreach ($arquivo in $fila) {
         $script:atual = $arquivo
         $script:falha = $null
+        $script:paginou = $false
         $doc.DocumentName = "$titulo - folha $($enviadas + 1) de $total"
         # a partir daqui algo pode ja estar na impressora: nada de reimprimir automaticamente
         $fase = 'impressao'
@@ -130,5 +146,13 @@ try {
     }
     Responder @{ ok = $true; impressora = $nome; papel = [string]$melhor.PaperName; folhas = $enviadas; enviadas = $enviadas; total = $total }
 } catch {
-    Responder @{ ok = $false; fase = $fase; codigo = 'falha'; erro = [string]$_.Exception.Message; enviadas = $enviadas; total = $total }
+    # codigo de erro do Windows por baixo da excecao do PowerShell
+    $ex = $_.Exception
+    while ($ex.InnerException) { $ex = $ex.InnerException }
+    $win = if ($ex -is [System.ComponentModel.Win32Exception]) { $ex.NativeErrorCode } else { 0 }
+    # 1905 = impressora excluida; 1801 = nome de impressora invalido
+    $codigo = if (($win -eq 1905) -or ($win -eq 1801)) { 'impressora-excluida' } else { 'falha' }
+    # o Windows recusou o trabalho antes de desenhar qualquer pagina: nada foi impresso
+    if (($enviadas -eq 0) -and (-not $script:paginou)) { $fase = 'preparo' }
+    Responder @{ ok = $false; fase = $fase; codigo = $codigo; erro = [string]$_.Exception.Message; enviadas = $enviadas; total = $total; impressora = $nome }
 }

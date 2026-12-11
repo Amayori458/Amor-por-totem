@@ -536,11 +536,15 @@ function desenharImpressoras(r) {
           'span',
           { class: 'imp-nome' },
           el('strong', {}, i.nome),
-          i.desligada ? el('small', { class: 'alerta' }, 'Desligada ou sem cabo') : el('small', {}, i.virtual ? 'Não imprime em papel' : i.driver || 'Pronta'),
+          i.excluindo
+            ? el('small', { class: 'alerta' }, 'O Windows está removendo esta impressora — cancele os documentos da fila dela')
+            : i.desligada
+              ? el('small', { class: 'alerta' }, 'Desligada ou sem cabo')
+              : el('small', {}, i.virtual ? 'Não imprime em papel' : i.driver || 'Pronta'),
         ),
         i.padrao
           ? el('span', { class: 'af-badge af-badge-novo' }, 'Em uso')
-          : botao('Usar esta', { variante: i.virtual ? '' : 'primary', onclick: () => adm('/api/admin/impressora', { metodo: 'POST', corpo: { nome: i.nome } }).then(desenharImpressoras).catch(falhou) }),
+          : botao('Usar esta', { variante: i.virtual || i.excluindo ? '' : 'primary', disabled: i.excluindo || null, onclick: () => adm('/api/admin/impressora', { metodo: 'POST', corpo: { nome: i.nome } }).then(desenharImpressoras).catch(falhou) }),
       ),
     ),
   );
