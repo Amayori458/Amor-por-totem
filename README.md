@@ -1,4 +1,8 @@
-# Amor por Fotos — Totem
+# Amor por Fotos — Revelação
+
+> **Revelação de fotos pronta para instalar:** a pasta [`revelacao/`](revelacao/README.md) tem o programa para revelar fotos pelo computador do balcão (abrir fotos e pastas, tamanhos da Fujifilm ASK-400, polaroid com escrita, ímã, bolinha de Natal, fotos 3x4, impressão direta e painel). Baixe a pasta para o Windows e dê dois cliques em `Iniciar-Revelacao.bat`. Não tem pagamento e não precisa de `npm install`. O modo totem (tela touch com envio pelo celular) continua no mesmo programa, para depois: `Iniciar-Totem.bat`.
+>
+> Os arquivos na raiz (`package.json`, `vite.config.ts`, `render.yaml`…) são a configuração do protótipo anterior; o código-fonte dele não está neste repositório.
 
 MVP local para um totem de revelação fotográfica: cria sessão, exibe QR Code, recebe imagens pelo celular, permite selecionar formato, cria o pedido, abre o diálogo de impressão e inclui um painel administrativo.
 

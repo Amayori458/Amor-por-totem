@@ -1,0 +1,17 @@
+{
+  "name": "revelacao-amor-por-fotos",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Revelação de fotos pelo computador (balcão), com totem opcional — servidor local sem dependências",
+  "type": "commonjs",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js --computador",
+    "servidor": "node server.js",
+    "totem": "node server.js --totem",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
