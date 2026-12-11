@@ -173,7 +173,7 @@ test('impressoras: lê a resposta do Windows e escolhe a ASK-400 sozinho', () =>
     ]),
   );
   assert.deepEqual(varias.map((i) => i.nome), ['Microsoft Print to PDF', 'FUJIFILM ASK-400', 'HP LaserJet']);
-  assert.deepEqual(varias[0], { nome: 'Microsoft Print to PDF', driver: 'Microsoft Print To PDF', padrao: true, desligada: false, excluindo: false, virtual: true });
+  assert.deepEqual(varias[0], { nome: 'Microsoft Print to PDF', driver: 'Microsoft Print To PDF', padrao: true, desligada: false, excluindo: false, problema: '', virtual: true });
   assert.equal(varias[1].desligada, true);
   assert.equal(impressoraAutomatica(varias), 'FUJIFILM ASK-400');
 
@@ -192,6 +192,20 @@ test('impressoras: lê a resposta do Windows e escolhe a ASK-400 sozinho', () =>
   assert.deepEqual(recriada.map((i) => i.excluindo), [true, false]);
   assert.equal(impressoraAutomatica(recriada), 'FUJIFILM ASK-400 (Cópia 1)');
   assert.equal(impressoraAutomatica(recriada, 'FUJIFILM ASK-400 (Cópia 1)'), '');
+
+  // o que a impressora diz de si (sem papel, tampa aberta…) e os documentos com erro na fila
+  const { interpretarFila } = require('../server.js');
+  assert.equal(interpretarImpressoras(JSON.stringify({ Name: 'ASK-400', DetectedErrorState: 7 }))[0].problema, 'tampa aberta');
+  assert.equal(interpretarImpressoras(JSON.stringify({ Name: 'ASK-400', DetectedErrorState: 2 }))[0].problema, '');
+  const fila = interpretarFila(
+    JSON.stringify([
+      { Name: 'FUJIFILM ASK-400 (Copiar 1), 5', Document: 'Pedido 0004 5x7 (2 por folha) - folha 1 de 1', JobStatus: 'Printing, Error', StatusMask: 18, TotalPages: 1 },
+      { Name: 'FUJIFILM ASK-400, 12', Document: 'Pedido 0001 10x15 - folha 7 de 38', JobStatus: '', StatusMask: 0, TotalPages: 1 },
+    ]),
+  );
+  assert.deepEqual(fila.map((j) => [j.impressora, j.erro]), [['FUJIFILM ASK-400 (Copiar 1)', true], ['FUJIFILM ASK-400', false]]);
+  assert.deepEqual(interpretarFila(''), []);
+  assert.deepEqual(interpretarFila('{"Name":"PDF, 3","JobStatus":"","StatusMask":0}').map((j) => j.impressora), ['PDF']);
 
   // nada instalado, resposta vazia ou quebrada: lista vazia, nenhuma escolha
   assert.deepEqual(interpretarImpressoras(''), []);

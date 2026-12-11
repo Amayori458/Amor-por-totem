@@ -733,7 +733,9 @@ function abrirNoSistema(alvo) {
 
 const NO_WINDOWS = process.platform === 'win32';
 const PS_UTF8 = '[Console]::OutputEncoding = [Text.Encoding]::UTF8; ';
-const PS_LISTAR = `${PS_UTF8}Get-CimInstance Win32_Printer | Select-Object Name, DriverName, Default, WorkOffline, ExtendedPrinterStatus | ConvertTo-Json -Compress`;
+const PS_LISTAR = `${PS_UTF8}Get-CimInstance Win32_Printer | Select-Object Name, DriverName, Default, WorkOffline, ExtendedPrinterStatus, DetectedErrorState | ConvertTo-Json -Compress`;
+// documentos na fila de cada impressora (o nome do trabalho vem como "Impressora, número")
+const PS_FILA = `${PS_UTF8}Get-CimInstance Win32_PrintJob | Select-Object Name, Document, JobStatus, StatusMask, TotalPages, TimeSubmitted | ConvertTo-Json -Compress`;
 // o nome da impressora vai por variável de ambiente: nunca é colado dentro do comando
 const PS_DEFINIR = `${PS_UTF8}$ErrorActionPreference = 'Stop'; ` +
   `Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Windows' -Name 'LegacyDefaultPrinterMode' -Value 1 -Type DWord; ` +
@@ -783,6 +785,8 @@ function interpretarImpressoras(textoJson) {
       desligada: i.WorkOffline === true,
       // 16 = "pendente de exclusão": o Windows está removendo esta impressora (fila com documentos presos)
       excluindo: i.ExtendedPrinterStatus === 16,
+      // o que a própria impressora diz (Win32_Printer.DetectedErrorState); vazio = nada a relatar
+      problema: PROBLEMAS_IMPRESSORA[i.DetectedErrorState] || '',
       virtual: IMPRESSORA_VIRTUAL.test(i.Name),
     }));
 }
@@ -797,7 +801,48 @@ function impressoraAutomatica(lista, evitar = '') {
 
 async function listarImpressoras() {
   if (!NO_WINDOWS) return [];
-  return interpretarImpressoras(await rodarPowerShell(PS_LISTAR));
+  const lista = interpretarImpressoras(await rodarPowerShell(PS_LISTAR));
+  // junta os documentos da fila de cada impressora (se a consulta falhar, segue sem eles)
+  const fila = interpretarFila(await rodarPowerShell(PS_FILA).catch(() => '[]'));
+  for (const imp of lista) imp.fila = fila.filter((j) => j.impressora === imp.nome);
+  return lista;
+}
+
+const PROBLEMAS_IMPRESSORA = {
+  4: 'sem papel',
+  6: 'sem fita',
+  7: 'tampa aberta',
+  8: 'papel enroscado',
+  9: 'desligada ou sem cabo',
+  10: 'pede manutenção',
+  11: 'bandeja de saída cheia',
+};
+
+function plural(n, um, varios) {
+  return `${n} ${n === 1 ? um : varios}`;
+}
+
+/** Documentos da fila do Windows: [{impressora, documento, erro, paginas}]. */
+function interpretarFila(textoJson) {
+  let bruto;
+  try {
+    bruto = JSON.parse(String(textoJson).trim() || '[]');
+  } catch {
+    return [];
+  }
+  return (Array.isArray(bruto) ? bruto : [bruto])
+    .filter((j) => j && typeof j.Name === 'string')
+    .map((j) => {
+      const status = `${j.JobStatus || ''}`;
+      const mascara = Number(j.StatusMask) || 0;
+      return {
+        impressora: j.Name.replace(/,\s*\d+\s*$/, ''),
+        documento: typeof j.Document === 'string' ? j.Document : '',
+        // 0x2 = erro, 0x20 = impressora offline, 0x40 = sem papel, 0x400 = bloqueado, 0x200 = exige ação
+        erro: /error|erro/i.test(status) || (mascara & (0x2 | 0x20 | 0x40 | 0x200 | 0x400)) !== 0,
+        paginas: Number(j.TotalPages) || 0,
+      };
+    });
 }
 
 async function definirImpressora(nome) {
@@ -1020,7 +1065,18 @@ async function diagnostico() {
     else if (alvo.excluindo) item('Impressora', 'erro', `O Windows está removendo a impressora ${alvo.nome} — ela não aceita mais trabalhos.`, 'No Windows, abra a fila dessa impressora e cancele todos os documentos (se não sair, reinicie o computador). Depois, na aba Impressora, toque em “Usar esta” na ASK-400 que estiver funcionando.');
     else if (alvo.desligada) item('Impressora', 'erro', `${alvo.nome} aparece desligada ou sem cabo.`, 'Confira a energia e o cabo USB e toque em “Verificar de novo”.');
     else if (alvo.virtual) item('Impressora', 'aviso', `Em uso: ${alvo.nome}, que não imprime em papel.`, 'Na aba Impressora, toque em “Usar esta” na impressora de fotos.');
+    else if (alvo.problema) item('Impressora', 'erro', `${alvo.nome} avisa: ${alvo.problema}.`, 'Confira a impressora (papel, fita, tampa, cabo) e toque em “Verificar de novo”.');
     else item('Impressora', 'ok', `${alvo.nome} instalada e ligada.`);
+
+    // documentos parados na fila: os com erro, e os de outras ASK-400 (que seguram a impressora)
+    if (lista) {
+      const comErro = (alvo?.fila || []).filter((j) => j.erro);
+      const presosEmOutras = lista.filter((i) => i !== alvo && IMPRESSORA_FOTO.test(`${i.nome} ${i.driver}`) && i.fila?.length);
+      if (comErro.length) item('Fila de impressão', 'erro', `${plural(comErro.length, 'documento com erro', 'documentos com erro')} na fila de ${alvo.nome} (${comErro.map((j) => j.documento).join('; ')}). O Windows mandou, mas a impressora não imprimiu.`, 'Confira papel, fita e tampa da impressora. Se estiver tudo certo, cancele esses documentos na fila do Windows, imprima a página de teste do Windows e reimprima pelo Painel.');
+      else if (presosEmOutras.length) item('Fila de impressão', 'aviso', `Há documentos parados na fila de ${presosEmOutras.map((i) => `${i.nome} (${i.fila.length})`).join(', ')}, que pode estar segurando a impressora.`, 'Abra a fila dessa impressora no Windows e cancele todos os documentos.');
+      else if (alvo?.fila?.length) item('Fila de impressão', 'ok', `${plural(alvo.fila.length, 'documento', 'documentos')} na fila, sem erro.`);
+      else if (alvo) item('Fila de impressão', 'ok', 'Fila vazia.');
+    }
 
     if (alvo && !alvo.desligada) {
       const papeis = await papeisDoDriver();
@@ -1626,4 +1682,4 @@ process.on('SIGTERM', encerrar);
 
 if (require.main === module) iniciar();
 
-module.exports = { limparConfig, PADRAO, tipoImagem, argsNavegador, URL_TUNEL, interpretarImpressoras, impressoraAutomatica, papelPara, interpretarResposta };
+module.exports = { limparConfig, PADRAO, tipoImagem, argsNavegador, URL_TUNEL, interpretarImpressoras, impressoraAutomatica, papelPara, interpretarResposta, interpretarFila };

@@ -540,7 +540,16 @@ function desenharImpressoras(r) {
             ? el('small', { class: 'alerta' }, 'O Windows está removendo esta impressora — cancele os documentos da fila dela')
             : i.desligada
               ? el('small', { class: 'alerta' }, 'Desligada ou sem cabo')
-              : el('small', {}, i.virtual ? 'Não imprime em papel' : i.driver || 'Pronta'),
+              : i.problema
+                ? el('small', { class: 'alerta' }, `A impressora avisa: ${i.problema}`)
+                : el('small', {}, i.virtual ? 'Não imprime em papel' : i.driver || 'Pronta'),
+          i.fila?.length
+            ? el(
+                'small',
+                { class: i.fila.some((j) => j.erro) ? 'alerta' : '' },
+                `Na fila: ${plural(i.fila.length, 'documento', 'documentos')}${i.fila.some((j) => j.erro) ? ` — ${plural(i.fila.filter((j) => j.erro).length, 'com erro', 'com erro')}` : ''}`,
+              )
+            : null,
         ),
         i.padrao
           ? el('span', { class: 'af-badge af-badge-novo' }, 'Em uso')
