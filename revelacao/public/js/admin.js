@@ -332,7 +332,9 @@ function montarForm() {
             const ondeSai = dims(m.folha) === dims(m.papel) ? `papel ${dims(m.papel)}` : `folha ${dims(m.folha)}, sai em papel ${dims(m.papel)}`;
             const descricao = m.polaroid
               ? `${m.janelas.length} cartões de ${cm(m.cartoes[0].l)} × ${cm(m.cartoes[0].a)} cm, foto de ${medida} e escrita · ${ondeSai} · preço por unidade`
-              : m.janelas.length === 1
+              : m.cartoes
+                ? `${iguais} de ${medida} · ${ondeSai} · moldura branca, preta ou creme · uma foto por janela, preço por unidade`
+                : m.janelas.length === 1
                 ? `foto de ${medida} · ${ondeSai} · preço por folha`
                 : `${iguais} de ${medida}${maior ? ` + 1 de ${cm(maior.l)} × ${cm(maior.a)} cm` : ''} · ${ondeSai} · ${m.repetir ? 'mesma foto, preço por folha' : 'uma foto por janela, preço por unidade'}`;
             const tr = el(

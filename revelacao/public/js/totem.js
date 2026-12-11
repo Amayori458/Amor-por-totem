@@ -498,7 +498,8 @@ function abrirEditor(foto) {
     if (f.modelo?.repetir) dicaFolha.textContent = `A mesma foto sai nas ${f.modelo.janelas.length} janelas da folha. Ajuste aqui uma vez só.`;
     modoPreencher.textContent = f.modelo ? 'Preencher a janela' : 'Preencher o papel';
     escrita.hidden = !f.polaroid;
-    if (f.polaroid) marcarEscrita();
+    grupoMoldura.hidden = !f.cartao;
+    if (f.cartao) marcarEscrita();
     chipsTamanho(chips, foto.formato, (novo) => {
       foto.formato = novo.id;
       pintar();
@@ -602,8 +603,9 @@ function abrirEditor(foto) {
     grupo('Letra', el('div', { class: 'chips' }, chipsLetra)),
     grupo('Tamanho da letra', el('div', { class: 'chips' }, chipsTamLetra)),
     grupo('Cor da letra', el('div', { class: 'chips' }, chipsCor)),
-    grupo('Moldura', el('div', { class: 'chips' }, chipsMoldura)),
   );
+  // moldura colorida: polaroid e 5x7
+  const grupoMoldura = el('div', { class: 'escrita' }, grupo('Cor da moldura', el('div', { class: 'chips' }, chipsMoldura)));
   const painel = el(
     'div',
     { class: 'editor-painel' },
@@ -629,6 +631,7 @@ function abrirEditor(foto) {
       ),
     ),
     escrita,
+    grupoMoldura,
     grupo('Cópias', qtd),
     dicaFolha,
     alerta,

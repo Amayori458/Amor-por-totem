@@ -256,6 +256,13 @@ test('produtos com gabarito: ímã e bolinha entram no pedido como folhas, com p
   const m5x7 = cfg0.modelos.find((m) => m.id === '5x7');
   assert.deepEqual(m5x7.janelas.map((j) => [Math.round(j.l * px300), Math.round(j.a * px300)]), [[55, 75], [55, 75]]);
   assert.equal(Math.round(m5x7.folha.largura / m5x7.mascara.largura * 1000), Math.round(px300 * 1000));
+  // 5x7 com moldura colorida: cada janela dentro da sua metade da folha, e as metades cobrem a folha toda
+  m5x7.janelas.forEach((j, i) => {
+    const c = m5x7.cartoes[i];
+    assert.ok(j.x >= c.x && j.x + j.l <= c.x + c.l && j.y >= c.y && j.y + j.a <= c.y + c.a, `janela ${i} dentro do cartão`);
+  });
+  assert.equal(m5x7.cartoes[0].x + m5x7.cartoes[0].l, m5x7.cartoes[1].x);
+  assert.equal(m5x7.cartoes[1].x + m5x7.cartoes[1].l, m5x7.mascara.largura);
   const cal = cfg0.modelos.find((m) => m.id === 'calendario-2027');
   assert.deepEqual([Math.round(cal.janelas[0].l * px300), Math.round(cal.janelas[0].a * px300)], [150, 108]);
   assert.deepEqual([cal.folha.largura, cal.folha.altura, cal.papel.largura, cal.papel.altura], [150, 210, 152, 203]);

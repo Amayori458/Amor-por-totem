@@ -72,10 +72,11 @@ Se o pedido tiver tamanhos diferentes, eles saem um tamanho de cada vez. Prefere
 | Bolinha de Natal | 2 janelas redondas de cerca de 68 mm | uma foto por janela | por unidade |
 | 3x4 com 8 fotos | 8 janelas de 35 × 45 mm | a mesma foto nas 8 | por folha |
 | 3x4 + 5x7 | 4 de 35 × 45 mm + 1 de 75 × 100 mm | a mesma foto nas 5 | por folha |
-| 5x7 (2 por folha) | 2 janelas de 55 × 75 mm | uma foto por janela | por unidade |
+| 5x7 (2 por folha) | 2 janelas de 55 × 75 mm, moldura branca, preta ou creme | uma foto por janela | por unidade |
 | Calendário 2027 | folha 15x21: foto de 150 × 108 mm em cima, calendário embaixo | uma foto | por folha |
 
 - **Calendário 2027**: a ASK-400 não tem papel 15x21 (o maior é 15x20), então a folha sai **inteira em papel 15x20, reduzida a 96,7%**, com uns 3 mm de branco de cada lado. Nada do calendário é cortado. Para o ano seguinte, é só mandar o arquivo novo do Photoshop.
+- **5x7**: no ajuste da foto, escolha a **cor da moldura** (branca, preta ou creme); cada foto tem a sua.
 - **Polaroid, ímã, bolinha e 5x7**: cópias = unidades (para a mesma foto nos dois lados de uma bolinha, peça 2 cópias). O programa junta as unidades de 2 em 2.
 - **Fotos 3x4 e calendário**: o enquadramento vale para a folha inteira; cópias = folhas. O cartão do pedido mostra a folha montada.
 - Nome, preço e ligar/desligar de cada produto: *Configurações → Produtos com foto*.

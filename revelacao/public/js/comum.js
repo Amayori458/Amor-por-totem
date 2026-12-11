@@ -215,8 +215,8 @@ export function desenharFoto(ctx, img, foto, x, y, W, H, forma = 'retangulo') {
 
 /** Pinta a prévia (papel inteiro, com a borda branca se houver) num canvas de `larguraPx`. */
 export function pintarPrevia(canvas, img, foto, formato, bordaMm, larguraPx) {
-  if (formato.polaroid) {
-    // o cartão inteiro, com a moldura e a escrita, do jeito que sai impresso
+  if (formato.cartao) {
+    // o cartão inteiro (polaroid, 5x7), com a moldura na cor escolhida e a escrita, do jeito que sai impresso
     const modelo = formato.modelo;
     const c = modelo.cartoes[0];
     const px = larguraPx / c.l;
@@ -224,6 +224,10 @@ export function pintarPrevia(canvas, img, foto, formato, bordaMm, larguraPx) {
     canvas.height = Math.round(c.a * px);
     const ctx = canvas.getContext('2d');
     desenharCartao(ctx, modelo, 0, { img, foto }, px, -c.x * px, -c.y * px);
+    // contorno fino só na tela, para a moldura (preta ou branca) aparecer sobre qualquer fundo
+    ctx.strokeStyle = '#8fa9a7';
+    ctx.lineWidth = Math.max(1, canvas.width / 250);
+    ctx.strokeRect(ctx.lineWidth / 2, ctx.lineWidth / 2, canvas.width - ctx.lineWidth, canvas.height - ctx.lineWidth);
     return moldura(formato, foto);
   }
   const m = moldura(formato, foto, bordaMm);
@@ -283,7 +287,7 @@ export async function renderizarImpressao(img, foto, formato, bordaMm, dpi) {
 export function formatoDoModelo(modelo) {
   const mmPorPx = modelo.folha.largura / modelo.mascara.largura;
   const j = modelo.janelas[0];
-  if (modelo.polaroid) {
+  if (modelo.cartoes) {
     const c = modelo.cartoes[0];
     return {
       id: modelo.id,
@@ -294,7 +298,7 @@ export function formatoDoModelo(modelo) {
       deitadaFixa: false,
       forma: 'retangulo',
       ampliacao: 1,
-      polaroid: true,
+      polaroid: !!modelo.polaroid,
       cartao: { l: j.l * mmPorPx, a: j.a * mmPorPx },
       modelo,
     };
@@ -321,7 +325,8 @@ export function formatoDoModelo(modelo) {
  * `unidades[i]` = { img, foto } da janela i (janela sem foto fica branca).
  */
 export function desenharFolha(ctx, modelo, mascara, unidades, px, ox = 0, oy = 0) {
-  if (modelo.polaroid) {
+  if (modelo.cartoes) {
+    // cartões desenhados pelo programa: a cor da moldura vem de cada foto, então a máscara não é usada
     modelo.janelas.forEach((_j, i) => unidades[i] && desenharCartao(ctx, modelo, i, unidades[i], px, ox, oy));
     return;
   }
@@ -422,7 +427,7 @@ export function desenharLegenda(ctx, legenda, x, y, w, h) {
 export function desenharCartao(ctx, modelo, i, unidade, px, ox = 0, oy = 0) {
   const c = modelo.cartoes[i];
   const j = modelo.janelas[i];
-  const t = modelo.textos[i];
+  const t = modelo.textos?.[i];
   const legenda = unidade.foto.legenda || novaLegenda();
   ctx.save();
   ctx.fillStyle = legenda.moldura || '#ffffff';
@@ -430,7 +435,7 @@ export function desenharCartao(ctx, modelo, i, unidade, px, ox = 0, oy = 0) {
   ctx.restore();
   const ajuste = limitarAjuste({ ...unidade.foto }, j.l * px, j.a * px);
   desenharFoto(ctx, unidade.img, ajuste, ox + j.x * px, oy + j.y * px, j.l * px, j.a * px);
-  desenharLegenda(ctx, legenda, ox + t.x * px, oy + t.y * px, t.l * px, t.a * px);
+  if (t) desenharLegenda(ctx, legenda, ox + t.x * px, oy + t.y * px, t.l * px, t.a * px);
 }
 
 /** Prévia da folha inteira (deitada, como no gabarito) num canvas de `larguraPx`. */

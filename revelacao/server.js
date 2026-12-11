@@ -145,6 +145,12 @@ const PADRAO = {
       folha: { largura: 152, altura: 102 },
       papel: { largura: 102, altura: 152 },
       janelas: [101, 1000].map((x) => ({ x, y: 160, l: 650, a: 886, forma: 'retangulo' })),
+      // a moldura do gabarito é lisa: o programa a desenha na cor escolhida (branca, preta ou creme),
+      // uma metade da folha para cada foto
+      cartoes: [
+        { x: 0, y: 0, l: 897, a: 1205 },
+        { x: 897, y: 0, l: 898, a: 1205 },
+      ],
       preco: 0,
       ativo: true,
     },
