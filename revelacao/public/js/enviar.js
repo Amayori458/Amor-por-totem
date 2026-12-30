@@ -84,6 +84,9 @@ else {
     .then((info) => {
       document.title = `Enviar fotos — ${info.loja}`;
       $('#logo').alt = info.loja;
+      // as cópias prontas para impressão ficam guardadas pelo prazo escolhido no Painel
+      const dias = info.diasGuardar;
+      $('#prazo').textContent += dias > 0 ? ` As cópias prontas para impressão ficam guardadas na loja por ${plural(dias, 'dia', 'dias')} e depois são apagadas.` : ' As cópias prontas para impressão ficam guardadas na loja.';
     })
     .catch((e) => mostrarErro(e.status === 404 ? '' : 'Não consegui falar com o totem. Confira se o celular está no Wi-Fi da loja.'));
 }

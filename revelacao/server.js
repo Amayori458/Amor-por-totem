@@ -1411,7 +1411,7 @@ const rotas = [
   ['GET', /^\/api\/sessoes\/([a-f0-9]{24})\/info$/, async (req, res, [id]) => {
     const s = pegarSessao(id);
     s.conectado = true;
-    json(res, 200, { loja: config.loja, maxFotos: config.maxFotos, restantes: Math.max(0, config.maxFotos - s.fotos.length) });
+    json(res, 200, { loja: config.loja, maxFotos: config.maxFotos, restantes: Math.max(0, config.maxFotos - s.fotos.length), diasGuardar: config.diasGuardar });
   }, PUBLICA],
   ['POST', /^\/api\/sessoes\/([a-f0-9]{24})\/fotos$/, async (req, res, [id], url) => {
     const s = pegarSessao(id);

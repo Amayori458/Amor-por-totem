@@ -4,7 +4,7 @@
  *   totem  (/totem) — o cliente envia do celular pelo QR Code (início → enviar → escolher → revelar).
  */
 import {
-  $, $$, el, api, brl, plural, carregarImagem, prepararFoto, enviarFoto, novoAjuste, dimsGiradas, ehPaisagem,
+  $, $$, el, api, brl, plural, ocupar, carregarImagem, prepararFoto, enviarFoto, novoAjuste, dimsGiradas, ehPaisagem,
   moldura, limitarAjuste, dpiEfetivo, pintarPrevia, renderizarImpressao, qrSvg, textoWifi,
   formatoDoModelo, dividirEmFolhas, renderizarFolha, pintarFolha,
   carregarLetras, novaLegenda, LETRAS, CORES_LETRA, MOLDURAS, TAMANHOS_LETRA, focarJanela, acertarFundo,
@@ -27,7 +27,9 @@ const E = {
   fotos: [], // { id, nome, w, h, mini, formato, copias, ...ajuste }
   borda: false,
   formato: null, // tamanho aplicado às fotos novas
-  lendoLocal: null, // { feitas, total } enquanto lê o pendrive
+  lendoLocal: null, // { feitas, total, enviando } enquanto lê o pendrive
+  aCaminho: new Set(), // fotos já enviadas por este computador que ainda não apareceram na tela
+  removidas: new Set(), // fotos retiradas do pedido: nunca voltam, mesmo que uma consulta antiga as traga
   ocupado: false,
   ultimoToque: Date.now(),
 };
@@ -172,6 +174,9 @@ async function comecar() {
     await carregarConfig();
     E.sessao = await api(`/api/sessoes${BALCAO ? '?modo=computador' : ''}`, { metodo: 'POST' });
     E.fotos = [];
+    E.aCaminho.clear();
+    E.removidas.clear();
+    ultimaSessao = { conectado: false, pendentes: 0, fotos: [] };
     E.borda = false;
     $('#borda').checked = false;
     $('#grade-minis').replaceChildren();
@@ -234,36 +239,55 @@ async function reiniciar() {
 async function sondar() {
   const minha = E.sessao;
   while (E.sessao === minha && minha) {
-    try {
-      const s = await api(`/api/sessoes/${minha.id}`);
-      if (E.sessao !== minha) return;
-      if (s.urlEnvio !== minha.urlEnvio || s.viaInternet !== minha.viaInternet) {
-        minha.urlEnvio = s.urlEnvio;
-        minha.viaInternet = s.viaInternet;
-        montarEnvio();
-      }
-      const conhecidas = new Set(E.fotos.map((f) => f.id));
-      const novas = s.fotos.filter((f) => !conhecidas.has(f.id));
-      for (const n of novas) {
-        const mini = await carregarImagem(`/api/sessoes/${minha.id}/fotos/${n.id}/mini`).catch(() => null);
-        if (!mini || E.sessao !== minha) continue;
-        const foto = { ...n, mini, w: n.w || mini.naturalWidth, h: n.h || mini.naturalHeight, formato: E.formato, copias: 1, legenda: novaLegenda(), ...novoAjuste() };
-        ajustarLimites(foto);
-        E.fotos.push(foto);
-        adicionarMini(foto);
-        if (E.tela === 'pedido') $('#grade-cartoes').append(cartao(foto));
-      }
-      if (novas.length || s.pendentes) tocou();
-      atualizarGaleria(s);
-      if (novas.length && E.tela === 'pedido') atualizarResumo();
-    } catch (e) {
-      if (e.status === 404 && E.sessao === minha) {
-        reiniciar();
-        return;
-      }
-    }
+    await receberNovas(minha);
     await new Promise((r) => setTimeout(r, 1200));
   }
+}
+
+/** Traz para a tela as fotos que já chegaram. Uma consulta por vez, para nenhuma foto entrar repetida. */
+let consulta = null;
+const receberNovas = (minha) => (consulta = consulta || consultarSessao(minha).finally(() => (consulta = null)));
+
+async function consultarSessao(minha) {
+  try {
+    const s = await api(`/api/sessoes/${minha.id}`);
+    if (E.sessao !== minha) return;
+    if (s.urlEnvio !== minha.urlEnvio || s.viaInternet !== minha.viaInternet) {
+      minha.urlEnvio = s.urlEnvio;
+      minha.viaInternet = s.viaInternet;
+      montarEnvio();
+    }
+    s.fotos = s.fotos.filter((f) => !E.removidas.has(f.id));
+    const conhecidas = new Set(E.fotos.map((f) => f.id));
+    const novas = s.fotos.filter((f) => !conhecidas.has(f.id));
+    if (novas.length) atualizarGaleria(s);
+    for (const n of novas) {
+      const mini = await carregarImagem(`/api/sessoes/${minha.id}/fotos/${n.id}/mini`).catch(() => null);
+      if (!mini || E.sessao !== minha) continue;
+      const foto = { ...n, mini, w: n.w || mini.naturalWidth, h: n.h || mini.naturalHeight, formato: E.formato, copias: 1, legenda: novaLegenda(), ...novoAjuste() };
+      ajustarLimites(foto);
+      E.fotos.push(foto);
+      E.aCaminho.delete(foto.id);
+      adicionarMini(foto);
+      if (E.tela === 'pedido') $('#grade-cartoes').append(cartao(foto));
+    }
+    if (E.sessao !== minha) return;
+    if (novas.length || s.pendentes) tocou();
+    atualizarGaleria(s);
+    if (novas.length && E.tela === 'pedido') atualizarResumo();
+  } catch (e) {
+    if (e.status === 404 && E.sessao === minha) reiniciar();
+  }
+}
+
+/** Quantas fotos ainda não entraram no pedido: sendo lidas aqui, a caminho ou vindo do celular. */
+function quantasFaltam() {
+  const naTela = new Set(E.fotos.map((f) => f.id));
+  const lendo = E.lendoLocal ? E.lendoLocal.total - E.lendoLocal.feitas : 0;
+  const prontas = ultimaSessao.fotos.filter((f) => !naTela.has(f.id) && !E.aCaminho.has(f.id) && !E.removidas.has(f.id)).length;
+  // no balcão tudo é lido aqui; no totem, a foto do pendrive que está subindo já foi contada
+  const chegando = BALCAO ? 0 : Math.max(0, ultimaSessao.pendentes - (E.lendoLocal?.enviando ? 1 : 0));
+  return lendo + E.aCaminho.size + prontas + chegando;
 }
 
 function adicionarMini(foto) {
@@ -277,6 +301,7 @@ function adicionarMini(foto) {
 }
 
 async function removerFoto(foto) {
+  E.removidas.add(foto.id);
   E.fotos = E.fotos.filter((f) => f !== foto);
   $(`.mini[data-id="${foto.id}"]`)?.remove();
   foto.cartao?.remove();
@@ -286,7 +311,8 @@ async function removerFoto(foto) {
   if (!E.fotos.length && E.tela === 'pedido' && !BALCAO) irPara('fotos');
 }
 
-let ultimaSessao = { conectado: false, pendentes: 0 };
+let ultimaSessao = { conectado: false, pendentes: 0, fotos: [] };
+let aoReceber = null; // quem quer saber quando muda o que falta chegar
 function atualizarGaleria(s) {
   if (s) ultimaSessao = s;
   const n = E.fotos.length;
@@ -313,13 +339,17 @@ function atualizarGaleria(s) {
   st.textContent = texto;
   st.classList.toggle('vivo', vivo);
   st.classList.toggle('ok', !vivo && ultimaSessao.conectado);
-  // no balcão o andamento aparece na barra de baixo do pedido
+  // na montagem do pedido o andamento aparece na barra de baixo
+  const faltam = quantasFaltam();
   $('#status-pedido').textContent = E.lendoLocal
     ? `Abrindo fotos… ${E.lendoLocal.feitas} de ${E.lendoLocal.total}`
-    : ultimaSessao.pendentes
-      ? 'Preparando as últimas fotos…'
+    : faltam
+      ? BALCAO
+        ? 'Preparando as últimas fotos…'
+        : `Recebendo ${plural(faltam, 'foto', 'fotos')}…`
       : '';
   $('#pedido-vazio').hidden = !BALCAO || n > 0 || !!E.lendoLocal;
+  if (aoReceber) aoReceber();
 }
 
 const EXTENSOES_FOTO = /\.(jpe?g|png|webp|heic|heif|bmp|gif|avif)$/i;
@@ -371,14 +401,20 @@ async function lerPendrive(arquivos) {
     try {
       const pronta = await prepararFoto(arq);
       URL.revokeObjectURL(pronta.miniUrl);
-      await enviarFoto(minha.id, arq.name, pronta);
+      if (E.sessao !== minha) return;
+      E.lendoLocal.enviando = true;
+      const id = await enviarFoto(minha.id, arq.name, pronta);
+      if (E.sessao !== minha) return;
+      if (!E.fotos.some((f) => f.id === id)) E.aCaminho.add(id);
     } catch (e) {
+      if (E.sessao !== minha) return;
       if (e.status === 409) {
         limite = e.message;
         break;
       }
       falhas++;
     }
+    E.lendoLocal.enviando = false;
     E.lendoLocal.feitas++;
     atualizarGaleria();
   }
@@ -693,8 +729,61 @@ function montarChipsGerais() {
 
 /* ───────────── etapa 3: revelar ───────────── */
 
-function confirmarPedido() {
+/** Botão "Revelar fotos": confere se ainda falta chegar foto antes de mostrar o resumo. */
+async function revisarPedido() {
+  if (!E.fotos.length || !E.sessao) return;
+  await receberNovas(E.sessao);
+  if (E.tela !== 'pedido') return;
+  if (quantasFaltam()) avisarFaltando();
+  else confirmarPedido();
+}
+
+function avisarFaltando() {
+  const titulo = el('h2', { class: 't-title' });
+  const texto = el('p', { class: 't-lead' });
+  const semElas = botao('Revelar sem elas', {
+    classe: 'btn-lg',
+    onclick: () => {
+      m.fechar();
+      confirmarPedido({ semElas: true });
+    },
+  });
+  const contar = () => {
+    const n = quantasFaltam();
+    $('span', semElas).textContent = n === 1 ? 'Revelar sem ela' : 'Revelar sem elas';
+    titulo.textContent = `Ainda ${n === 1 ? 'falta' : 'faltam'} chegar ${plural(n, 'foto', 'fotos')}`;
+    const fora = n === 1 ? 'ela fica de fora' : 'elas ficam de fora';
+    texto.textContent = `Se você revelar agora, ${fora}${BALCAO ? ' deste pedido' : n === 1 ? ' e é apagada no fim do pedido' : ' e são apagadas no fim do pedido'}.`;
+    return n;
+  };
+  contar();
+  const m = abrirModal(
+    el(
+      'div',
+      { class: 'aviso' },
+      titulo,
+      texto,
+      el(
+        'div',
+        { class: 'modal-acoes' },
+        semElas,
+        botao('Esperar', { variante: 'primary', classe: 'btn-lg', onclick: () => m.fechar() }),
+      ),
+    ),
+    { comEsc: true, aoFechar: () => (aoReceber = null) },
+  );
+  // o número diminui conforme as fotos chegam; quando chega a última, segue para o resumo
+  aoReceber = () => {
+    if (contar()) return;
+    m.fechar();
+    confirmarPedido();
+  };
+}
+
+function confirmarPedido({ semElas = false, mudou = false } = {}) {
   if (!E.fotos.length) return;
+  const conferidas = [...E.fotos];
+  const faltam = quantasFaltam();
   const porFormato = new Map();
   for (const f of E.fotos) {
     const fmt = formatoDe(f);
@@ -726,10 +815,12 @@ function confirmarPedido() {
       'div',
       { class: 'aviso' },
       el('h2', { class: 't-title' }, 'Tudo certo para revelar?'),
+      mudou && el('p', { class: 'editor-alerta' }, icone('alerta'), el('span', {}, 'Chegaram mais fotos agora há pouco. Confira o resumo de novo.')),
       el('table', { class: 'resumo' }, el('tbody', {}, linhas), comPreco && el('tfoot', {}, el('tr', {}, el('th', { scope: 'row' }, 'Total'), el('td', {}), el('td', { class: 'num' }, brl(total))))),
       comPreco && el('p', { class: 'pequeno' }, 'O pagamento é feito no balcão, na retirada.'),
       E.fotos.some((f) => bordaDe(f) > 0) && el('p', { class: 'pequeno' }, 'Fotos com borda branca.'),
       sobras.map((t) => el('p', { class: 'pequeno' }, t)),
+      semElas && faltam > 0 && el('p', { class: 'editor-alerta' }, icone('alerta'), el('span', {}, `${plural(faltam, 'foto que ainda está chegando fica', 'fotos que ainda estão chegando ficam')} de fora.`)),
       baixas > 0 && el('p', { class: 'editor-alerta' }, icone('alerta'), el('span', {}, `${plural(baixas, 'foto tem', 'fotos têm')} baixa resolução e ${baixas === 1 ? 'pode' : 'podem'} sair sem nitidez.`)),
       el(
         'div',
@@ -741,13 +832,36 @@ function confirmarPedido() {
           iconeNome: 'impressora',
           onclick: () => {
             m.fechar();
-            revelar();
+            // o que vai para a impressora é o que está no resumo: se chegou foto enquanto isso, mostra de novo
+            if (!mesmasFotos(conferidas)) confirmarPedido({ semElas, mudou: true });
+            else if (!semElas && quantasFaltam()) avisarFaltando();
+            else revelar();
           },
         }),
       ),
     ),
     { fecharFora: true },
   );
+}
+
+const mesmasFotos = (lista) => lista.length === E.fotos.length && lista.every((f, i) => f === E.fotos[i]);
+
+/**
+ * Registra no servidor como o pedido terminou. As fotos já foram para a impressora, então vale
+ * insistir: sem o registro, o pedido fica "Incompleto" no Painel e pode ser impresso de novo.
+ */
+async function registrar(pedido, corpo) {
+  for (const espera of [0, 1000, 3000, 5000]) {
+    if (espera) {
+      progresso(1, null, 'Registrando o pedido no Painel…');
+      await new Promise((r) => setTimeout(r, espera));
+    }
+    try {
+      await api(`/api/pedidos/${pedido.id}/concluir`, { metodo: 'POST', corpo });
+      return true;
+    } catch {}
+  }
+  return false;
 }
 
 function progresso(fracao, titulo, texto) {
@@ -761,6 +875,7 @@ function progresso(fracao, titulo, texto) {
 async function revelar() {
   if (E.ocupado || !E.fotos.length) return;
   E.ocupado = true;
+  const deste = [...E.fotos];
   // plano de impressão: cada foto comum é um arquivo; as unidades de cada produto (uma por
   // janela, repetidas conforme as cópias) são agrupadas em folhas do gabarito
   const plano = [];
@@ -853,32 +968,33 @@ async function revelar() {
       });
       via = r.via;
     }
-    await api(`/api/pedidos/${pedido.id}/concluir`, { metodo: 'POST', corpo: { impresso: E.cfg.imprimir, via } }).catch(() => {});
+    const registrado = await registrar(pedido, { impresso: E.cfg.imprimir, via });
     progresso(1);
-    mostrarPronto(pedido);
+    mostrarPronto(pedido, registrado);
   } catch (e) {
     E.ocupado = false;
     if (e.impressao && pedido) {
       // já pode ter saído folha: o pedido fica salvo e a reimpressão é escolhida no Painel, folha a folha
-      await api(`/api/pedidos/${pedido.id}/concluir`, { metodo: 'POST', corpo: { falhou: true, erro: e.message, enviados: e.enviados } }).catch(() => {});
+      const registrado = await registrar(pedido, { falhou: true, erro: e.message, enviados: e.enviados });
       const numero = String(pedido.numero).padStart(4, '0');
       const oQueFazer = BALCAO
-        ? `As fotos estão salvas no pedido nº ${numero}. Confira a impressora e a fila de impressão do Windows; depois, no Painel → Pedidos → Reimprimir, confira se está marcado só o que faltou.`
+        ? `As fotos estão salvas no pedido nº ${numero}. Confira a impressora e a fila de impressão do Windows; depois, no Painel → Pedidos → Reimprimir, confira se está marcado só o que faltou.${registrado ? '' : ' Não consegui registrar a parada: no Painel ele aparece como “Incompleto”, com tudo marcado.'}`
         : 'Chame um atendente: as fotos ficaram salvas no pedido.';
       aviso('A impressão parou', `${e.message} ${oQueFazer}`, BALCAO ? [['Novo pedido', reiniciar], ['Abrir o Painel', () => { window.open('/admin', '_blank'); reiniciar(); }]] : [['Entendi', reiniciar]]);
       return;
     }
+    montarPedido(); // inclui as fotos que chegaram durante o preparo
     irPara('pedido');
     aviso('Não consegui revelar', `${e.message} Suas fotos continuam aqui.`, [
       ['Voltar', null],
-      ['Tentar de novo', revelar],
+      ['Tentar de novo', () => (mesmasFotos(deste) ? revelar() : confirmarPedido({ mudou: true }))],
     ]);
   } finally {
     for (const u of urls) URL.revokeObjectURL(u);
   }
 }
 
-function mostrarPronto(pedido) {
+function mostrarPronto(pedido, registrado) {
   const antiga = E.sessao;
   E.sessao = null; // encerra a sondagem; as fotos do cliente são apagadas agora
   E.fotos = [];
@@ -886,6 +1002,11 @@ function mostrarPronto(pedido) {
   if (antiga) api(`/api/sessoes/${antiga.id}`, { metodo: 'DELETE' }).catch(() => {});
   $('#pronto-numero').textContent = String(pedido.numero).padStart(4, '0');
   $('#pronto-texto').textContent = E.cfg.mensagemFinal;
+  const alerta = $('#pronto-aviso');
+  alerta.hidden = registrado;
+  alerta.textContent = registrado
+    ? ''
+    : `${E.cfg.imprimir ? 'Impresso' : 'Fotos salvas'}, mas não consegui registrar o pedido nº ${String(pedido.numero).padStart(4, '0')}. No Painel ele aparece como “Incompleto”${E.cfg.imprimir ? ': não imprima de novo' : ''}.${BALCAO ? '' : ' Avise um atendente.'}`;
   const balcao = $('#pronto-balcao');
   balcao.hidden = !(E.cfg.mostrarPrecos && pedido.total > 0);
   balcao.textContent = balcao.hidden ? '' : `Total ${brl(pedido.total)} — pague no balcão.`;
@@ -1014,7 +1135,7 @@ $('#continuar').addEventListener('click', () => {
   irPara('pedido');
 });
 $('#mais-fotos').addEventListener('click', () => irPara('fotos'));
-$('#revelar').addEventListener('click', confirmarPedido);
+$('#revelar').addEventListener('click', (e) => ocupar(e.currentTarget, 'Conferindo…', revisarPedido));
 $('#novo').addEventListener('click', reiniciar);
 $('#borda').addEventListener('change', (e) => {
   E.borda = e.target.checked;

@@ -137,7 +137,7 @@
     <footer class="barra">
       <div class="barra-resumo">
         <span class="barra-rotulo" id="resumo-linha"></span>
-        <span class="status vivo" id="status-pedido"></span>
+        <span class="status vivo" id="status-pedido" role="status"></span>
         <span class="barra-total" id="resumo-total"></span>
       </div>
       <button class="af-btn af-btn-primary btn-lg" id="revelar" type="button"><span>Revelar fotos</span><span data-icone="seta"></span></button>
@@ -160,6 +160,7 @@
       <p class="selo-pedido">Pedido nº <strong id="pronto-numero">0000</strong></p>
       <h2 class="t-display">Feito com <span class="coracao">♥</span></h2>
       <p class="t-lead" id="pronto-texto"></p>
+      <p class="editor-alerta" id="pronto-aviso" role="alert" hidden></p>
       <p class="pronto-balcao" id="pronto-balcao" hidden></p>
       <button class="af-btn af-btn-primary btn-lg" id="novo" type="button">Fazer novo pedido</button>
       <p class="pequeno" id="pronto-volta"></p>

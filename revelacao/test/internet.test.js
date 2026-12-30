@@ -80,7 +80,9 @@ test('pela internet só existe a página do celular', { skip: pular }, async () 
   assert.equal((await req(internet, '/enviar')).status, 200);
   assert.equal((await req(internet, '/js/enviar.js')).status, 200);
   assert.equal((await req(internet, '/img/logo.png')).status, 200);
-  assert.equal((await req(internet, `/api/sessoes/${s.id}/info`)).status, 200);
+  const info = await req(internet, `/api/sessoes/${s.id}/info`);
+  assert.equal(info.status, 200);
+  assert.equal(info.dados.diasGuardar, 7); // a página diz ao cliente por quanto tempo as cópias ficam guardadas
   const envio = await req(internet, `/api/sessoes/${s.id}/fotos?nome=a.jpg&w=100&h=80`, { metodo: 'POST', bruto: JPG });
   assert.equal(envio.status, 201);
   assert.equal((await req(internet, `/api/sessoes/${s.id}/fotos/${envio.dados.id}/mini`, { metodo: 'POST', bruto: JPG })).status, 200);

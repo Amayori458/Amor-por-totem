@@ -207,8 +207,7 @@ html[data-modo="computador"] { font-size: 14px; }
 html[data-modo="computador"] body.totem { -webkit-user-select: auto; user-select: auto; }
 html[data-modo="computador"] .etapas,
 html[data-modo="computador"] #mais-fotos { display: none; }
-html[data-modo="totem"] .balcao,
-html[data-modo="totem"] #status-pedido { display: none !important; }
+html[data-modo="totem"] .balcao { display: none !important; }
 .balcao { display: flex; align-items: center; gap: .7rem; margin-left: auto; }
 .campo-cliente { display: flex; align-items: center; gap: .7rem; }
 .campo-cliente input, .campo-texto {
