@@ -34,7 +34,12 @@ export function App() {
   }, []);
   useEffect(check, [check]);
   if (error) return <div className="center"><p className="error" role="alert">{error}</p><button className="secondary retry" onClick={check}>Tentar de novo</button></div>;
-  if (auth === null) return <div className="center muted">Carregando…</div>;
+  if (auth === null) return (
+    <div className="app">
+      <header><span className="icon" /><h1>{monthLabel(thisMonth())}</h1><span className="icon" /></header>
+      <main><ResumoVazio /></main>
+    </div>
+  );
   if (!auth) return <Login onDone={() => setAuth(true)} />;
   return <Main onLogout={() => setAuth(false)} />;
 }
@@ -77,11 +82,15 @@ function Main({ onLogout }: { onLogout: () => void }) {
   aberta.current = sheet !== null;
   const expirou = useRef(false);
 
+  const pedido = useRef(0); // só vale a resposta do último pedido
   const load = useCallback(async () => {
+    const n = ++pedido.current;
     try {
       const [s, t] = await Promise.all([api<Summary>(`/summary?month=${month}`), api<Tx[]>(review ? "/transactions?review=1" : `/transactions?month=${month}`)]);
+      if (n !== pedido.current) return;
       setSummary(s); setTxs(t); setError("");
     } catch (err) {
+      if (n !== pedido.current) return;
       // Com a janela aberta, sair agora apagaria o que está sendo digitado: ela mesma pede a senha.
       if (err instanceof Unauthorized && aberta.current) expirou.current = true;
       else if (err instanceof Unauthorized) onLogout(); else setError((err as Error).message);
@@ -134,8 +143,8 @@ function Main({ onLogout }: { onLogout: () => void }) {
       if (err instanceof Unauthorized) onLogout(); else setError(`“${tx.description}” continua para revisar. ${(err as Error).message}`);
     }
   };
-  const goReview = (on: boolean) => { if (on !== review) { setTxs(null); setReview(on); } };
-  const goMonth = (m: string) => { goReview(false); setMonth(m); };
+  const goReview = (on: boolean) => { if (on !== review) { setTxs(null); setError(""); setReview(on); } };
+  const goMonth = (m: string) => { goReview(false); setSummary(null); setTxs(null); setError(""); setMonth(m); };
 
   return (
     <div className="app">
@@ -147,8 +156,8 @@ function Main({ onLogout }: { onLogout: () => void }) {
 
       <main>
         {error && <div className="copy"><p className="error" role="alert">{error}</p><button onClick={load}>Tentar de novo</button></div>}
-        {tab === "resumo" && (summary ? <Resumo s={summary} onReview={() => { goReview(true); setTab("lancamentos"); }} /> : <p className="muted">Carregando…</p>)}
-        {tab === "lancamentos" && (txs ? <Lancamentos txs={txs} allMonths={review} onMonth={() => goReview(false)} monthName={monthLabel(month)} onOpen={(tx) => open({ mode: "edit", tx })} /> : <p className="muted">Carregando…</p>)}
+        {tab === "resumo" && (summary ? <Resumo s={summary} onReview={() => { goReview(true); setTab("lancamentos"); }} /> : !error && <ResumoVazio />)}
+        {tab === "lancamentos" && (txs ? <Lancamentos txs={txs} allMonths={review} onMonth={() => goReview(false)} monthName={monthLabel(month)} onOpen={(tx) => open({ mode: "edit", tx })} /> : !error && <ListaVazia />)}
         {tab === "automacao" && <Automacao token={meta?.ingestToken ?? ""} tokenError={metaError} onRetry={loadMeta} onPaste={() => open({ mode: "paste" })} onLogout={async () => { await api("/logout", { method: "POST" }); onLogout(); }} />}
       </main>
 
@@ -183,6 +192,44 @@ function MetaWait({ error, onRetry, onClose }: { error: string; onRetry: () => v
         ? <><p className="error" role="alert">Não consegui carregar as contas e categorias. {error}</p><div className="actions"><button className="primary" onClick={onRetry}>Tentar de novo</button></div></>
         : <p className="muted" role="status">Carregando…</p>}
     </>
+  );
+}
+
+const Bloco = ({ ch }: { ch: number }) => <span className="bloco" style={{ width: `${ch}ch` }}>&nbsp;</span>;
+
+/** Mesmas caixas do resumo, sem os números: a página não pula quando eles chegam. */
+function ResumoVazio() {
+  return (
+    <>
+      <section className="tiles" role="status" aria-label="Carregando o mês">
+        <div className="tile wide"><span className="label">Saldo do mês</span><strong className="hero"><Bloco ch={9} /></strong></div>
+        <div className="tile"><span className="label">Entradas</span><strong><Bloco ch={9} /></strong></div>
+        <div className="tile"><span className="label">Saídas</span><strong><Bloco ch={9} /></strong></div>
+      </section>
+      <section className="card" aria-hidden="true">
+        <h2>Gastos por categoria</h2>
+        <ul className="bars">{[12, 9, 11, 8].map((ch) => <li key={ch}><div className="bar-head"><Bloco ch={ch} /><Bloco ch={8} /></div><div className="track" /></li>)}</ul>
+      </section>
+      <section className="card" aria-hidden="true">
+        <h2>Últimos 6 meses</h2>
+        <div className="legend"><span><i className="sw in" />Entradas</span><span><i className="sw out" />Saídas</span></div>
+        <div className="cols" />
+      </section>
+    </>
+  );
+}
+
+function ListaVazia() {
+  return (
+    <section className="card list" role="status" aria-label="Carregando os lançamentos">
+      <h2><Bloco ch={14} /></h2>
+      {[16, 12, 18, 10, 14].map((ch) => (
+        <div className="tx" key={ch}>
+          <span className="tx-main"><span className="tx-desc"><Bloco ch={ch} /></span><span className="tx-sub"><Bloco ch={20} /></span></span>
+          <Bloco ch={8} />
+        </div>
+      ))}
+    </section>
   );
 }
 

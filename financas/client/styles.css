@@ -24,6 +24,8 @@ button:active:not(:disabled) { filter: brightness(.88); }
 h1, h2, p { margin: 0; }
 .muted { color: var(--muted); }
 .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* lugar guardado enquanto os números não chegam: parado, sem brilho */
+.bloco { display: inline-block; max-width: 100%; border-radius: 6px; background: var(--track); }
 .label { display: block; font-size: 13px; color: var(--muted); }
 .error { color: var(--danger); font-size: 14px; }
 
