@@ -59,7 +59,7 @@ Em *Configurações → Impressão → Como imprimir* dá para fixar um dos dois
 
 4. Na aba **Impressora** do painel, imprima a **página de teste**: a linha vermelha deve ficar rente às quatro bordas.
 
-Cada folha vai para a impressora como **um trabalho separado** na fila do Windows (“Pedido 0007 10x15 - folha 3 de 38”). Se algo falhar no meio, o programa **para e avisa quantas folhas foram enviadas** — nunca reimprime sozinho — e o pedido fica no Painel como “Parou na impressão”, para reimprimir só o que faltou. Cada tentativa de impressão fica anotada em `dados\impressao.log`.
+Cada folha vai para a impressora como **um trabalho separado** na fila do Windows (“Pedido 0007 10x15 - folha 3 de 38”). Se algo falhar no meio, o programa **para e avisa quantas folhas foram enviadas** — nunca reimprime sozinho — e o pedido fica no Painel como “Parou na impressão”, para reimprimir só o que faltou (o que já foi vem desmarcado). Cada tentativa de impressão fica anotada em `dados\impressao.log`.
 
 Se o pedido tiver tamanhos diferentes, eles saem um tamanho de cada vez. Prefere imprimir por outro programa? Desligue *Imprimir automaticamente* no painel: as fotos prontas ficam em `dados\pedidos\<data>_<número>\`, uma por arquivo, com o tamanho e as cópias no nome (`001_10x15_2x.jpg`).
 

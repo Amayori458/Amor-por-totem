@@ -19,7 +19,7 @@
   <section class="tela centro ativa" id="tela-pin">
     <div class="centro-caixa pin">
       <h1 class="t-title">Painel do lojista</h1>
-      <p class="t-lead" id="pin-texto">Digite o PIN.</p>
+      <p class="t-lead" id="pin-texto" role="status">Digite o PIN.</p>
       <div class="pin-pontos" id="pin-pontos" aria-live="polite"></div>
       <div class="pin-teclas" id="pin-teclas"></div>
       <a class="af-btn voltar" href="/"><span data-icone="voltar"></span><span>Voltar</span></a>
@@ -59,7 +59,7 @@
     <div class="aba" data-aba="config" hidden>
       <form id="form" autocomplete="off"></form>
       <footer class="barra">
-        <p class="barra-info" id="salvo"></p>
+        <p class="barra-info" id="salvo" role="status"></p>
         <button class="af-btn af-btn-primary btn-lg" type="button" id="salvar">Salvar configurações</button>
       </footer>
     </div>
@@ -68,7 +68,7 @@
       <div class="cartoes-ajuda">
         <article class="ajuda largo">
           <h2 class="t-heading">Está tudo pronto?</h2>
-          <p class="ver-resumo" id="ver-resumo">Verificando…</p>
+          <p class="ver-resumo" id="ver-resumo" role="status">Verificando…</p>
           <ul class="ver-lista" id="ver-lista"></ul>
           <div class="chips"><button class="af-btn af-btn-primary" type="button" id="ver-de-novo">Verificar de novo</button></div>
         </article>
@@ -79,7 +79,7 @@
       <div class="cartoes-ajuda">
         <article class="ajuda largo">
           <h2 class="t-heading">Impressora</h2>
-          <p id="imp-resumo">Procurando as impressoras instaladas…</p>
+          <p id="imp-resumo" role="status">Procurando as impressoras instaladas…</p>
           <ul class="impressoras" id="imp-lista"></ul>
           <div class="chips">
             <button class="af-btn" type="button" id="imp-atualizar">Atualizar lista</button>

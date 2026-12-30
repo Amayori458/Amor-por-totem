@@ -7,7 +7,7 @@ import {
   $, $$, el, api, brl, plural, carregarImagem, prepararFoto, enviarFoto, novoAjuste, dimsGiradas, ehPaisagem,
   moldura, limitarAjuste, dpiEfetivo, pintarPrevia, renderizarImpressao, qrSvg, textoWifi,
   formatoDoModelo, dividirEmFolhas, renderizarFolha, pintarFolha,
-  carregarLetras, novaLegenda, LETRAS, CORES_LETRA, MOLDURAS, TAMANHOS_LETRA,
+  carregarLetras, novaLegenda, LETRAS, CORES_LETRA, MOLDURAS, TAMANHOS_LETRA, focarJanela, acertarFundo,
 } from './comum.js';
 import { icone, aplicarIcones } from './icones.js';
 import { imprimirPedido } from './imprimir.js';
@@ -61,23 +61,26 @@ function irPara(tela) {
   tocou();
 }
 
-function abrirModal(conteudo, { classe = '', fecharFora = false, aoFechar } = {}) {
-  const caixa = el('div', { class: `modal-caixa ${classe}`, role: 'dialog', 'aria-modal': 'true' }, conteudo);
+function abrirModal(conteudo, { classe = '', fecharFora = false, comEsc = fecharFora, aoFechar } = {}) {
+  const caixa = el('div', { class: `modal-caixa ${classe}` }, conteudo);
   const fundo = el('div', { class: 'modal' }, caixa);
   let aberto = true;
   const fechar = () => {
     if (!aberto) return;
     aberto = false;
     fundo.remove();
+    soltarFoco();
     if (aoFechar) aoFechar();
   };
   if (fecharFora) fundo.addEventListener('pointerdown', (e) => e.target === fundo && fechar());
   modais.append(fundo);
+  const soltarFoco = focarJanela(caixa, comEsc ? fechar : null);
   return { fechar, caixa };
 }
 
 function fecharModais() {
   modais.replaceChildren();
+  acertarFundo();
 }
 
 function botao(rotulo, { variante = '', iconeNome, iconeFim, classe = '', onclick, ...resto } = {}) {
@@ -112,6 +115,8 @@ function aviso(titulo, texto, acoes = [['Entendi', null]]) {
         ),
       ),
     ),
+    // Esc só vale quando a primeira escolha é desistir ou só fechar o aviso
+    { comEsc: !acoes[0][1] },
   );
   return m;
 }
@@ -460,8 +465,6 @@ function atualizarResumo() {
 
 /* — editor de enquadramento — */
 
-let editorAberto = null;
-
 function abrirEditor(foto) {
   let img = foto.mini;
   let aberto = true;
@@ -653,9 +656,9 @@ function abrirEditor(foto) {
   const observador = new ResizeObserver(pintar);
   const m = abrirModal(el('div', { class: 'editor' }, palco, painel), {
     classe: 'modal-editor',
+    comEsc: true,
     aoFechar: () => {
       aberto = false;
-      if (editorAberto === m) editorAberto = null;
       observador.disconnect();
       img = null;
       if (E.fotos.includes(foto)) {
@@ -667,7 +670,6 @@ function abrirEditor(foto) {
     },
   });
   observador.observe(palco);
-  editorAberto = m;
   pintar();
   if (BALCAO && formatoDe(foto).polaroid) campoTexto.focus();
   // troca a miniatura pelo original assim que carregar, para a prévia ficar nítida no zoom
@@ -858,10 +860,10 @@ async function revelar() {
     E.ocupado = false;
     if (e.impressao && pedido) {
       // já pode ter saído folha: o pedido fica salvo e a reimpressão é escolhida no Painel, folha a folha
-      await api(`/api/pedidos/${pedido.id}/concluir`, { metodo: 'POST', corpo: { falhou: true, erro: e.message } }).catch(() => {});
+      await api(`/api/pedidos/${pedido.id}/concluir`, { metodo: 'POST', corpo: { falhou: true, erro: e.message, enviados: e.enviados } }).catch(() => {});
       const numero = String(pedido.numero).padStart(4, '0');
       const oQueFazer = BALCAO
-        ? `As fotos estão salvas no pedido nº ${numero}. Confira a impressora e a fila de impressão do Windows; depois, no Painel → Pedidos → Reimprimir, marque só o que faltou.`
+        ? `As fotos estão salvas no pedido nº ${numero}. Confira a impressora e a fila de impressão do Windows; depois, no Painel → Pedidos → Reimprimir, confira se está marcado só o que faltou.`
         : 'Chame um atendente: as fotos ficaram salvas no pedido.';
       aviso('A impressão parou', `${e.message} ${oQueFazer}`, BALCAO ? [['Novo pedido', reiniciar], ['Abrir o Painel', () => { window.open('/admin', '_blank'); reiniciar(); }]] : [['Entendi', reiniciar]]);
       return;
@@ -1005,10 +1007,8 @@ if (BALCAO) {
     if (!E.sessao || E.ocupado) return;
     abrirArquivos(await arquivosSoltos(e.dataTransfer));
   });
-  window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && editorAberto) editorAberto.fechar();
-  });
 }
+for (const b of $$('[data-abre]')) b.addEventListener('click', () => $(`#${b.dataset.abre}`).click());
 $('#continuar').addEventListener('click', () => {
   montarPedido();
   irPara('pedido');

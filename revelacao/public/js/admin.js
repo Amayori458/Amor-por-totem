@@ -1,5 +1,5 @@
 /* Painel do lojista: pedidos, configurações e teste de impressão. */
-import { $, $$, el, api, brl, plural } from './comum.js';
+import { $, $$, el, api, brl, plural, ocupar, focarJanela } from './comum.js';
 import { icone, aplicarIcones } from './icones.js';
 import { imprimirGrupos, imprimirPedido } from './imprimir.js';
 
@@ -16,7 +16,10 @@ function botao(rotulo, { variante = '', iconeNome, onclick, ...resto } = {}) {
 
 function modal(titulo, texto, acoes) {
   const fundo = el('div', { class: 'modal' });
-  const fechar = () => fundo.remove();
+  const fechar = () => {
+    fundo.remove();
+    soltarFoco();
+  };
   fundo.append(
     el(
       'div',
@@ -43,12 +46,17 @@ function modal(titulo, texto, acoes) {
     ),
   );
   $('#modais').append(fundo);
+  // Esc só vale quando a primeira escolha é desistir ou só fechar o aviso
+  const soltarFoco = focarJanela($('.modal-caixa', fundo), acoes[0][1] ? null : fechar);
 }
 
 const falhou = (e) => {
   if (e.status === 401) return sair();
   modal('Não deu certo', e.message, [['Entendi', null]]);
 };
+
+/** Todo botão do Painel que espera resposta passa por aqui: trava, avisa e mostra o erro. */
+const trabalhar = (b, rotulo, fn) => ocupar(b, rotulo, () => Promise.resolve().then(fn).catch(falhou));
 
 /* ───────────── PIN ───────────── */
 
@@ -62,6 +70,8 @@ async function entrar() {
   const tentativa = pin;
   pin = '';
   desenharPin();
+  $('#pin-texto').textContent = 'Conferindo…';
+  $('#pin-texto').classList.remove('erro');
   try {
     token = (await api('/api/admin/entrar', { metodo: 'POST', corpo: { pin: tentativa } })).token;
     sessionStorage.setItem(CHAVE, token);
@@ -178,15 +188,15 @@ async function carregarPedidos() {
             el(
               'div',
               { class: 'acoes' },
-              botao('Reimprimir', { iconeNome: 'impressora', onclick: () => reimprimir(p).catch(falhou) }),
-              botao('', { iconeNome: 'pasta', 'aria-label': 'Abrir pasta do pedido', onclick: () => adm('/api/admin/pasta', { metodo: 'POST', corpo: { pedido: p.id } }).catch(falhou) }),
+              botao(reimprimindo.has(p.id) ? 'Reimprimindo…' : 'Reimprimir', { 'data-reimprimir': p.id, iconeNome: 'impressora', 'aria-busy': reimprimindo.has(p.id) ? 'true' : null, onclick: () => reimprimir(p).catch(falhou) }),
+              botao('', { iconeNome: 'pasta', 'aria-label': 'Abrir pasta do pedido', onclick: (e) => trabalhar(e.currentTarget, '', () => adm('/api/admin/pasta', { metodo: 'POST', corpo: { pedido: p.id } })) }),
               botao('', {
                 iconeNome: 'lixo',
                 'aria-label': 'Apagar pedido',
-                onclick: () =>
+                onclick: ({ currentTarget: lixeira }) =>
                   modal(`Apagar o pedido ${String(p.numero).padStart(4, '0')}?`, 'Os arquivos das fotos deste pedido serão apagados deste computador.', [
                     ['Cancelar', null],
-                    ['Apagar', () => adm(`/api/admin/pedidos/${p.id}`, { metodo: 'DELETE' }).then(carregarPedidos).catch(falhou)],
+                    ['Apagar', () => trabalhar(lixeira, '', () => adm(`/api/admin/pedidos/${p.id}`, { metodo: 'DELETE' }).then(carregarPedidos))],
                   ]),
               }),
             ),
@@ -205,10 +215,13 @@ function escolherItens(p) {
       const quanto = i.unidades ? plural(i.unidades, 'unidade', 'unidades') : plural(i.copias, 'cópia', 'cópias');
       return `${String(i.n).padStart(3, '0')} · ${i.formatoNome} · ${quanto}${i.nome ? ` · ${i.nome}` : ''}${i.textos?.length ? ` · “${i.textos.filter(Boolean).join('”, “')}”` : ''}`;
     };
-    const caixas = itens.map((i) => el('input', { type: 'checkbox', checked: true, 'data-n': String(i.n) }));
+    // num pedido que parou no meio, o que já foi para a impressora vem desmarcado
+    const foram = p.status === 'falhou' && p.enviados?.length < itens.length ? p.enviados : [];
+    const caixas = itens.map((i) => el('input', { type: 'checkbox', checked: !foram.includes(i.n), 'data-n': String(i.n) }));
     const fundo = el('div', { class: 'modal' });
     const fechar = (valor) => {
       fundo.remove();
+      soltarFoco();
       resolve(valor);
     };
     const marcarTodos = (v) => caixas.forEach((c) => (c.checked = v));
@@ -221,7 +234,7 @@ function escolherItens(p) {
           { class: 'aviso' },
           el('h2', { class: 't-title' }, `Reimprimir o pedido ${String(p.numero).padStart(4, '0')}`),
           p.erro && el('p', { class: 'editor-alerta' }, el('span', {}, p.erro)),
-          el('p', {}, 'Desmarque o que já saiu certo. Antes, confira se a fila de impressão do Windows está vazia.'),
+          el('p', {}, `${foram.length ? 'O que já foi para a impressora está desmarcado. Confira as folhas que saíram.' : 'Desmarque o que já saiu certo.'} Antes, confira se a fila de impressão do Windows está vazia.`),
           el('div', { class: 'chips' }, botao('Marcar tudo', { onclick: () => marcarTodos(true) }), botao('Desmarcar tudo', { onclick: () => marcarTodos(false) })),
           el('div', { class: 'lista-reimprimir' }, itens.map((i, k) => el('label', { class: 'chave-item' }, caixas[k], el('span', {}, descr(i))))),
           el(
@@ -241,10 +254,24 @@ function escolherItens(p) {
       ),
     );
     $('#modais').append(fundo);
+    const soltarFoco = focarJanela($('.modal-caixa', fundo), () => fechar(null));
   });
 }
 
+/** Pedidos sendo reimpressos agora (o botão da linha fica travado, mesmo se a tabela for refeita). */
+const reimprimindo = new Set();
+function marcarReimpressao(id, sim) {
+  if (sim) reimprimindo.add(id);
+  else reimprimindo.delete(id);
+  const b = $(`[data-reimprimir="${id}"]`);
+  if (!b) return;
+  if (sim) b.setAttribute('aria-busy', 'true');
+  else b.removeAttribute('aria-busy');
+  $('span', b).textContent = sim ? 'Reimprimindo…' : 'Reimprimir';
+}
+
 async function reimprimir(p) {
+  if (reimprimindo.has(p.id)) return;
   const urls = [];
   if (!p.itens.some((i) => i.recebido)) throw new Error('Este pedido não tem fotos gravadas.');
   const escolhidos = await escolherItens(p);
@@ -263,10 +290,12 @@ async function reimprimir(p) {
     }
     return [...grupos.values()];
   };
+  marcarReimpressao(p.id, true);
   try {
     await imprimirPedido({ pedidoId: p.id, grupos: montar, modo: dados.config.modoImpressao, itens: escolhidos });
     modal('Enviado para a impressora', `${plural(escolhidos.length, 'item reenviado', 'itens reenviados')} do pedido ${String(p.numero).padStart(4, '0')}.`, [['Entendi', null]]);
   } finally {
+    marcarReimpressao(p.id, false);
     for (const u of urls) URL.revokeObjectURL(u);
   }
 }
@@ -553,10 +582,16 @@ function desenharImpressoras(r) {
         ),
         i.padrao
           ? el('span', { class: 'af-badge af-badge-novo' }, 'Em uso')
-          : botao('Usar esta', { variante: i.virtual || i.excluindo ? '' : 'primary', disabled: i.excluindo || null, onclick: () => adm('/api/admin/impressora', { metodo: 'POST', corpo: { nome: i.nome } }).then(desenharImpressoras).catch(falhou) }),
+          : botao('Usar esta', { variante: i.virtual || i.excluindo ? '' : 'primary', disabled: i.excluindo || null, onclick: (e) => usarImpressora(e.currentTarget, i.nome) }),
       ),
     ),
   );
+}
+
+/** Troca a impressora; enquanto o Windows responde, nenhuma outra pode ser escolhida. */
+async function usarImpressora(b, nome) {
+  if ($('#imp-lista [aria-busy="true"]')) return;
+  await trabalhar(b, 'Trocando…', () => adm('/api/admin/impressora', { metodo: 'POST', corpo: { nome } }).then(desenharImpressoras));
 }
 
 const carregarImpressoras = () => adm('/api/admin/impressoras').then(desenharImpressoras);
@@ -656,18 +691,22 @@ for (const voltar of $$('a.voltar')) {
   });
 }
 for (const b of $$('#abas .af-chip')) b.addEventListener('click', () => trocarAba(b.dataset.aba));
-$('#atualizar').addEventListener('click', () => carregarPedidos().catch(falhou));
-$('#pasta').addEventListener('click', () => adm('/api/admin/pasta', { metodo: 'POST', corpo: {} }).catch(falhou));
-$('#salvar').addEventListener('click', () => salvar().catch(falhou));
-$('#teste').addEventListener('click', () => imprimirTeste().catch(falhou));
-$('#ver-de-novo').addEventListener('click', () => verificar().catch(falhou));
-$('#imp-atualizar').addEventListener('click', () => carregarImpressoras().catch(falhou));
-$('#imp-preferencias').addEventListener('click', () => adm('/api/admin/impressora/preferencias', { metodo: 'POST' }).catch(falhou));
-$('#teclado').addEventListener('click', () => adm('/api/admin/teclado', { metodo: 'POST' }).catch(falhou));
+for (const [id, rotulo, fn] of [
+  ['#atualizar', 'Atualizando…', carregarPedidos],
+  ['#pasta', 'Abrindo a pasta…', () => adm('/api/admin/pasta', { metodo: 'POST', corpo: {} })],
+  ['#salvar', 'Salvando…', salvar],
+  ['#teste', 'Enviando teste…', imprimirTeste],
+  ['#ver-de-novo', 'Verificando…', verificar],
+  ['#imp-atualizar', 'Atualizando…', carregarImpressoras],
+  ['#imp-preferencias', 'Abrindo…', () => adm('/api/admin/impressora/preferencias', { metodo: 'POST' })],
+  ['#teclado', 'Abrindo…', () => adm('/api/admin/teclado', { metodo: 'POST' })],
+]) {
+  $(id).addEventListener('click', (e) => trabalhar(e.currentTarget, rotulo, fn));
+}
 $('#encerrar').addEventListener('click', () =>
   modal('Fechar o programa?', 'A janela de revelação e o servidor serão encerrados. Para abrir de novo, use o atalho “Iniciar-Revelacao”.', [
     ['Cancelar', null],
-    ['Fechar programa', () => adm('/api/admin/encerrar', { metodo: 'POST' }).then(() => document.body.replaceChildren(el('p', { class: 'vazio t-lead' }, 'Programa encerrado. Você já pode fechar esta janela.'))).catch(falhou)],
+    ['Fechar programa', () => trabalhar($('#encerrar'), 'Fechando…', () => adm('/api/admin/encerrar', { metodo: 'POST' }).then(() => document.body.replaceChildren(el('p', { class: 'vazio t-lead' }, 'Programa encerrado. Você já pode fechar esta janela.'))))],
   ]),
 );
 

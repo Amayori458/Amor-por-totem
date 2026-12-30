@@ -983,13 +983,23 @@ async function imprimirDireto(formato, arquivos, titulo = 'Amor por Fotos') {
   }
 }
 
+/** Itens que foram inteiros (todas as cópias) para a impressora, na ordem em que as folhas saem. */
+function itensEnviados(arquivos, r) {
+  if (r.ok) return arquivos.map((a) => a.n);
+  let folhas = 0;
+  return arquivos.filter((a) => (folhas += a.copias) <= (r.enviadas || 0)).map((a) => a.n);
+}
+
+/** Pedidos com impressão em andamento: o mesmo pedido nunca é mandado duas vezes ao mesmo tempo. */
+const imprimindo = new Set();
+
 /** Manda um pedido (ou só os itens escolhidos), agrupado por tamanho de papel. */
 async function imprimirPedido(pedido, escolhidos = null) {
   const grupos = new Map();
   const quais = Array.isArray(escolhidos) && escolhidos.length ? new Set(escolhidos.map(Number)) : null;
   for (const item of pedido.itens.filter((i) => i.recebido && (!quais || quais.has(i.n)))) {
     const g = grupos.get(item.formato) || { formato: item.formato, nome: item.formatoNome, largura: item.largura, altura: item.altura, arquivos: [] };
-    g.arquivos.push({ arquivo: path.join(dirPedido(pedido.id), item.arquivo), copias: item.copias });
+    g.arquivos.push({ n: item.n, arquivo: path.join(dirPedido(pedido.id), item.arquivo), copias: item.copias });
     grupos.set(item.formato, g);
   }
   const resultados = [];
@@ -1021,6 +1031,7 @@ async function imprimirPedido(pedido, escolhidos = null) {
       impressora: r.impressora || '',
       enviadas: Number.isInteger(r.enviadas) ? r.enviadas : null,
       total: Number.isInteger(r.total) ? r.total : g.arquivos.reduce((s, a) => s + a.copias, 0),
+      itens: itensEnviados(g.arquivos, r),
     };
     resultados.push(res);
     registrarImpressao({ pedido: numero, ...(quais ? { itens: [...quais] } : {}), ...res });
@@ -1029,7 +1040,8 @@ async function imprimirPedido(pedido, escolhidos = null) {
     // se algo deu errado depois de começar a imprimir, para aqui: os outros tamanhos ficam para o atendente decidir
     if (!res.ok && res.fase !== 'preparo') break;
   }
-  return { ok: resultados.length === grupos.size && resultados.every((r) => r.ok), grupos: resultados };
+  const naoComecaram = [...grupos.values()].slice(resultados.length).map((g) => g.nome);
+  return { ok: !naoComecaram.length && resultados.every((r) => r.ok), grupos: resultados, naoComecaram };
 }
 
 /* ───────────── Verificação ("está tudo pronto?") ───────────── */
@@ -1442,8 +1454,14 @@ const rotas = [
     const corpo = await lerJsonCorpo(req);
     const p = await lerPedido(id);
     p.status = corpo.falhou === true ? 'falhou' : corpo.impresso === true ? 'impresso' : 'salvo';
-    if (corpo.falhou === true) p.erro = texto(corpo.erro, 500);
-    else delete p.erro;
+    if (corpo.falhou === true) {
+      p.erro = texto(corpo.erro, 500);
+      // o que já foi para a impressora vem desmarcado no Reimprimir
+      p.enviados = p.itens.map((i) => i.n).filter((n) => Array.isArray(corpo.enviados) && corpo.enviados.includes(n));
+    } else {
+      delete p.erro;
+      delete p.enviados;
+    }
     p.via = ['windows', 'navegador', 'misto'].includes(corpo.via) ? corpo.via : '';
     p.concluido = new Date().toISOString();
     await gravarPedido(p);
@@ -1452,7 +1470,14 @@ const rotas = [
   ['POST', /^\/api\/pedidos\/([\d_-]+)\/imprimir$/, async (req, res, [id]) => {
     exigirLocal(req);
     const corpo = await lerJsonCorpo(req);
-    json(res, 200, await imprimirPedido(await lerPedido(id), corpo.itens));
+    const pedido = await lerPedido(id);
+    if (imprimindo.has(id)) throw erro(409, 'Este pedido já está indo para a impressora. Espere terminar.');
+    imprimindo.add(id);
+    try {
+      json(res, 200, await imprimirPedido(pedido, corpo.itens));
+    } finally {
+      imprimindo.delete(id);
+    }
   }],
 
   /* — painel do lojista — */
@@ -1682,4 +1707,4 @@ process.on('SIGTERM', encerrar);
 
 if (require.main === module) iniciar();
 
-module.exports = { limparConfig, PADRAO, tipoImagem, argsNavegador, URL_TUNEL, interpretarImpressoras, impressoraAutomatica, papelPara, interpretarResposta, interpretarFila };
+module.exports = { limparConfig, PADRAO, tipoImagem, argsNavegador, URL_TUNEL, interpretarImpressoras, impressoraAutomatica, papelPara, interpretarResposta, interpretarFila, itensEnviados };

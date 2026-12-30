@@ -39,6 +39,65 @@ export async function api(caminho, { metodo = 'GET', corpo, bruto, cabecalhos = 
   return dados;
 }
 
+/* ───────────── Botões e janelas ───────────── */
+
+/**
+ * Roda `fn` com o botão ocupado: ele muda de cara na hora, mostra o que está fazendo e ignora
+ * novos cliques até terminar. Não usa `disabled`, para o teclado não perder o lugar.
+ */
+export async function ocupar(b, rotulo, fn) {
+  if (b.getAttribute('aria-busy') === 'true') return;
+  const alvo = $('span', b) || (b.children.length ? null : b);
+  const antes = alvo?.textContent;
+  b.setAttribute('aria-busy', 'true');
+  b.setAttribute('aria-disabled', 'true');
+  if (alvo && rotulo) alvo.textContent = rotulo;
+  try {
+    return await fn();
+  } finally {
+    b.removeAttribute('aria-busy');
+    b.removeAttribute('aria-disabled');
+    if (alvo && rotulo) alvo.textContent = antes;
+  }
+}
+
+/** Só a janela de cima recebe foco e toque; sem janela aberta, a tela volta a receber. */
+export function acertarFundo() {
+  const janelas = $$('.modal');
+  const app = $('#app');
+  if (app) app.inert = janelas.length > 0;
+  janelas.forEach((j, i) => (j.inert = i < janelas.length - 1));
+}
+
+/**
+ * Leva o foco para a janela recém-aberta e o prende nela (o resto da tela fica inerte).
+ * `aoEscapar` é o que a tecla Esc faz, se fizer algo. Devolve a função a chamar depois de
+ * tirar a janela da tela: o foco volta para onde estava.
+ */
+export function focarJanela(caixa, aoEscapar) {
+  const antes = document.activeElement;
+  const titulo = $('h2', caixa);
+  if (titulo) {
+    titulo.id = titulo.id || `janela-${Math.random().toString(36).slice(2, 8)}`;
+    caixa.setAttribute('aria-labelledby', titulo.id);
+  }
+  caixa.setAttribute('role', 'dialog');
+  caixa.setAttribute('aria-modal', 'true');
+  caixa.tabIndex = -1;
+  const tecla = (e) => {
+    if (!caixa.isConnected) return window.removeEventListener('keydown', tecla);
+    if (e.key === 'Escape' && aoEscapar && !caixa.closest('.modal').inert) aoEscapar();
+  };
+  window.addEventListener('keydown', tecla);
+  acertarFundo();
+  caixa.focus();
+  return () => {
+    window.removeEventListener('keydown', tecla);
+    acertarFundo();
+    if (antes?.isConnected) antes.focus();
+  };
+}
+
 /* ───────────── Imagens ───────────── */
 
 export function carregarImagem(src) {

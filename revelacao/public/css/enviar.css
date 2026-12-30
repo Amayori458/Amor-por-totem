@@ -22,3 +22,6 @@ main section { display: grid; gap: var(--space-4); }
 .item.falha .veu { background: #be202fd9; padding: 6px; text-align: center; font-size: 12px; line-height: 1.25; }
 .item.falha img { opacity: .35; }
 .rodape { color: var(--ink-muted); text-align: center; margin-top: var(--space-4); }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

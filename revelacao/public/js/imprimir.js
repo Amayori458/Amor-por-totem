@@ -81,6 +81,9 @@ export async function imprimirGrupos(grupos, progresso) {
   }
 }
 
+/** "Já foram para a impressora: 10x15: 3 folhas enviadas. Não saiu 13x18" */
+const resumoParcial = (prontos, direto) => `Já foram para a impressora: ${prontos.join('; ')}. Não saiu ${direto.filter((g) => !g.ok).map((g) => g.nome).join(', ')}`;
+
 /**
  * Imprime um pedido já gravado no totem.
  *   modo 'windows'   — direto pelo Windows (escolhe impressora e papel pelo driver)
@@ -98,29 +101,45 @@ export async function imprimirPedido({ pedidoId, grupos, modo = 'auto', progress
       r = await api(`/api/pedidos/${pedidoId}/imprimir`, { metodo: 'POST', corpo: itens ? { itens } : {} });
     } catch (e) {
       // não deu para saber se o programa chegou a mandar algo para a impressora: nada de reimprimir
-      throw Object.assign(new Error(`Não recebi a resposta da impressão (${e.message}).`), { impressao: true });
+      throw Object.assign(new Error(e.status === 409 ? e.message : `Não recebi a resposta da impressão (${e.message}).`), { impressao: true });
     }
     direto = r.grupos || [];
+    const prontos = direto.filter((g) => g.ok).map((g) => `${g.nome}: ${plural(g.total, 'folha enviada', 'folhas enviadas')}`);
+    // já saiu folha: `impressao` impede o "Tentar de novo" e `enviados` diz ao Painel o que não precisa repetir
+    const parada = (mensagem) => Object.assign(new Error(mensagem), { impressao: true, enviados: direto.flatMap((g) => g.itens || []) });
     // qualquer falha depois de começar a mandar folhas: para tudo e avisa (reimprimir aqui repetiria fotos)
     const parou = direto.find((g) => !g.ok && g.fase !== 'preparo');
     if (parou) {
-      const prontos = direto.filter((g) => g.ok).map((g) => `${g.nome}: ${plural(g.total, 'folha enviada', 'folhas enviadas')}`);
       const quanto = parou.enviadas != null ? `${parou.enviadas} de ${parou.total} folhas de ${parou.nome} foram para a impressora` : `parte das folhas de ${parou.nome} pode ter ido para a impressora`;
-      throw Object.assign(new Error(`A impressão parou: ${quanto} (${parou.erro}).${prontos.length ? ` Já tinham ido: ${prontos.join('; ')}.` : ''}`), { impressao: true });
+      const resto = r.naoComecaram?.length ? ` Nem começaram: ${r.naoComecaram.join('; ')}.` : '';
+      throw parada(`A impressão parou: ${quanto} (${parou.erro}).${prontos.length ? ` Já tinham ido: ${prontos.join('; ')}.` : ''}${resto}`);
     }
     const excluida = direto.find((g) => !g.ok && g.codigo === 'impressora-excluida');
     if (excluida) {
-      throw new Error(
-        `Nada foi impresso: o Windows está removendo a impressora “${excluida.impressora || 'escolhida'}” (normalmente sobram documentos presos na fila dela). ` +
-          'No Windows, abra a fila de impressão da ASK-400 e cancele todos os documentos; depois, no Painel → Impressora, toque em “Atualizar lista” e em “Usar esta” na ASK-400 que estiver funcionando.',
-      );
+      const motivo =
+        `o Windows está removendo a impressora “${excluida.impressora || 'escolhida'}” (normalmente sobram documentos presos na fila dela). ` +
+        'No Windows, abra a fila de impressão da ASK-400 e cancele todos os documentos; depois, no Painel → Impressora, toque em “Atualizar lista” e em “Usar esta” na ASK-400 que estiver funcionando.';
+      if (prontos.length) throw parada(`${resumoParcial(prontos, direto)}: ${motivo}`);
+      throw new Error(`Nada foi impresso: ${motivo}`);
     }
     if (r.ok) return { via: 'windows', detalhes: direto };
-    if (modo === 'windows') throw new Error(direto.find((g) => !g.ok)?.erro || r.erro || 'A impressão direta não respondeu.');
+    if (modo === 'windows') {
+      const falha = direto.find((g) => !g.ok)?.erro || r.erro || 'A impressão direta não respondeu.';
+      throw prontos.length ? parada(`${resumoParcial(prontos, direto)}: ${falha}`) : new Error(falha);
+    }
   }
-  const todos = typeof grupos === 'function' ? await grupos() : grupos;
   const feitos = new Set(direto.filter((g) => g.ok).map((g) => g.formato));
-  const pendentes = todos.filter((g) => !feitos.has(g.formato.id));
-  await imprimirGrupos(pendentes, progresso);
+  let mandadas = 0;
+  try {
+    const todos = typeof grupos === 'function' ? await grupos() : grupos;
+    const pendentes = todos.filter((g) => !feitos.has(g.formato.id));
+    await imprimirGrupos(pendentes, (feitas, total) => {
+      mandadas = feitas;
+      if (progresso) progresso(feitas, total);
+    });
+  } catch (e) {
+    if (!feitos.size && !mandadas) throw e;
+    throw Object.assign(new Error(`Parte das fotos já foi para a impressora, e o resto não: ${e.message}`), { impressao: true, enviados: direto.flatMap((g) => g.itens || []) });
+  }
   return { via: feitos.size ? 'misto' : 'navegador', detalhes: direto };
 }

@@ -237,6 +237,14 @@ test('impressão direta: papel pela medida e leitura da resposta do Windows', as
     assert.equal(r.fase, 'preparo');
   }
 
+  // itens que foram inteiros: um item com cópias pela metade não conta como enviado
+  const { itensEnviados } = require('../server.js');
+  const itens = [{ n: 1, copias: 2 }, { n: 3, copias: 3 }, { n: 4, copias: 1 }];
+  assert.deepEqual(itensEnviados(itens, { ok: true }), [1, 3, 4]);
+  assert.deepEqual(itensEnviados(itens, { ok: false, enviadas: 4 }), [1]);
+  assert.deepEqual(itensEnviados(itens, { ok: false, enviadas: 5 }), [1, 3]);
+  assert.deepEqual(itensEnviados(itens, { ok: false }), []);
+
   // fora do Windows a rota responde "não disponível, antes de imprimir" e a verificação não acusa erro por isso
   if (process.platform !== 'win32') {
     const p = (await req('/api/pedidos', { metodo: 'POST', corpo: { itens: [{ formato: '10x15', copias: 1 }] } })).dados;
@@ -262,6 +270,10 @@ test('impressão direta: papel pela medida e leitura da resposta do Windows', as
     await req(`/api/pedidos/${p2.id}/concluir`, { metodo: 'POST', corpo: { falhou: true, erro: 'A impressão parou: 6 de 38 folhas' } });
     const g2 = (await req('/api/admin/pedidos', { admin: token })).dados.pedidos.find((x) => x.id === p2.id);
     assert.deepEqual([g2.status, g2.erro], ['falhou', 'A impressão parou: 6 de 38 folhas']);
+    assert.deepEqual(g2.enviados, []);
+    // o que já foi para a impressora fica anotado (só itens do pedido), para não ser repetido
+    await req(`/api/pedidos/${p2.id}/concluir`, { metodo: 'POST', corpo: { falhou: true, erro: 'parou', enviados: [1, 77, 'x'] } });
+    assert.deepEqual((await req('/api/admin/pedidos', { admin: token })).dados.pedidos.find((x) => x.id === p2.id).enviados, [1]);
   }
 });
 

@@ -5,7 +5,7 @@ const sessao = new URLSearchParams(location.search).get('s') || '';
 const lista = $('#lista');
 const resumo = $('#resumo');
 const entrada = $('#arquivo');
-const botao = entrada.closest('label');
+const botao = $('#escolher');
 let enviadas = 0;
 let falhas = 0;
 let naFila = 0;
@@ -48,6 +48,10 @@ async function enviarUma(arquivo) {
     atualizar();
   }
 }
+
+botao.addEventListener('click', () => {
+  if (botao.getAttribute('aria-disabled') !== 'true') entrada.click();
+});
 
 entrada.addEventListener('change', async () => {
   const arquivos = [...entrada.files];
