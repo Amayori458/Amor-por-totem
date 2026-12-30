@@ -26,6 +26,7 @@ export interface Summary {
 
 export interface Meta {
   accounts: string[];
+  lastAccount?: string | null; // conta do último lançamento feito à mão
   expenseCategories: string[];
   incomeCategories: string[];
   ingestToken: string;

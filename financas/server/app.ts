@@ -112,8 +112,9 @@ app.post("/api/ingest", wrap(async (req, res) => {
 // ---------- app ----------
 app.get("/api/meta", requireAuth, wrap(async (_req, res) => {
   const r = await db().query(`SELECT DISTINCT account FROM transactions`);
+  const last = await db().query(`SELECT account FROM transactions WHERE source = 'manual' ORDER BY created_at DESC, id DESC LIMIT 1`);
   const accounts = [...new Set([...ACCOUNTS, ...r.rows.map((x) => x.account as string)])];
-  res.json({ accounts, expenseCategories: EXPENSE_CATEGORIES, incomeCategories: INCOME_CATEGORIES, ingestToken: env("INGEST_TOKEN") });
+  res.json({ accounts, lastAccount: last.rows[0]?.account ?? null, expenseCategories: EXPENSE_CATEGORIES, incomeCategories: INCOME_CATEGORIES, ingestToken: env("INGEST_TOKEN") });
 }));
 
 app.get("/api/transactions", requireAuth, wrap(async (req, res) => {

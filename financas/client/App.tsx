@@ -175,7 +175,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
               ? <PasteForm guarda={guarda} onClose={close} onSaved={load} />
               : !meta
               ? <MetaWait error={metaError} onRetry={loadMeta} onClose={close} />
-              : <TxForm guarda={guarda} meta={meta} tx={sheet.mode === "edit" ? sheet.tx : null} onClose={close} onConfirm={confirmTx} onSaved={() => { setSheet(null); load(); }} />}
+              : <TxForm guarda={guarda} meta={meta} tx={sheet.mode === "edit" ? sheet.tx : null} onClose={close} onConfirm={confirmTx} onSaved={() => { setSheet(null); load(); loadMeta(); }} />}
           </div>
         </div>
       )}
@@ -388,7 +388,7 @@ function TxForm({ guarda, meta, tx, onClose, onConfirm, onSaved }: { guarda: Gua
   const [amount, setAmount] = useState(tx ? (tx.amount_cents / 100).toFixed(2).replace(".", ",") : "");
   const [description, setDescription] = useState(tx?.description ?? "");
   const [category, setCategory] = useState(tx?.category ?? "Outros");
-  const [account, setAccount] = useState(tx?.account ?? meta.accounts[0]);
+  const [account, setAccount] = useState(tx?.account ?? meta.lastAccount ?? meta.accounts[0]);
   const [when, setWhen] = useState(toLocal(tx?.occurred_at));
   const [seen, setSeen] = useState<Record<string, boolean>>({});
   // Conferir ao sair do campo, menos quando a saída é o toque num botão: o aviso empurraria o botão sob o dedo.
