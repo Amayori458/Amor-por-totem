@@ -81,6 +81,20 @@ export async function imprimirGrupos(grupos, progresso) {
   }
 }
 
+/** Pergunta ao servidor, a cada segundo, em que folha a impressão está. Devolve a função que para. */
+function acompanhar(pedidoId, aoEnviar) {
+  let vivo = true;
+  (async () => {
+    while (vivo) {
+      await pausa(1000);
+      if (!vivo) return;
+      const a = await api(`/api/pedidos/${pedidoId}/andamento`).catch(() => null);
+      if (vivo && a?.folha) aoEnviar(a.folha, a.total);
+    }
+  })();
+  return () => (vivo = false);
+}
+
 /** "Já foram para a impressora: 10x15: 3 folhas enviadas. Não saiu 13x18" */
 const resumoParcial = (prontos, direto) => `Já foram para a impressora: ${prontos.join('; ')}. Não saiu ${direto.filter((g) => !g.ok).map((g) => g.nome).join(', ')}`;
 
@@ -91,17 +105,21 @@ const resumoParcial = (prontos, direto) => `Já foram para a impressora: ${pront
  *   modo 'auto'      — direto; o que falhar ANTES de ir para a impressora sai pelo navegador
  * `grupos` é a lista usada pelo navegador ({formato:{id,largura,altura}, folhas:[url]}) ou
  * uma função que a monta só se for preciso.
+ * `aoEnviar(folha, total)` é chamada durante a impressão direta, com a folha que está indo agora.
  * Devolve { via: 'windows' | 'navegador' | 'misto', detalhes }.
  */
-export async function imprimirPedido({ pedidoId, grupos, modo = 'auto', progresso, itens = null }) {
+export async function imprimirPedido({ pedidoId, grupos, modo = 'auto', progresso, aoEnviar, itens = null }) {
   let direto = [];
   if (modo !== 'navegador') {
     let r;
+    const parar = aoEnviar ? acompanhar(pedidoId, aoEnviar) : () => {};
     try {
       r = await api(`/api/pedidos/${pedidoId}/imprimir`, { metodo: 'POST', corpo: itens ? { itens } : {} });
     } catch (e) {
       // não deu para saber se o programa chegou a mandar algo para a impressora: nada de reimprimir
       throw Object.assign(new Error(e.status === 409 ? e.message : `Não recebi a resposta da impressão (${e.message}).`), { impressao: true });
+    } finally {
+      parar();
     }
     direto = r.grupos || [];
     const prontos = direto.filter((g) => g.ok).map((g) => `${g.nome}: ${plural(g.total, 'folha enviada', 'folhas enviadas')}`);

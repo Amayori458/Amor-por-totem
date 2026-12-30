@@ -74,6 +74,14 @@ test('fluxo completo: sessão, envio, pedido, painel', async () => {
   assert.equal(envio.status, 201);
   const fid = envio.dados.id;
 
+  // reenvio da mesma foto (mesma chave) não cria outra
+  const chave = `/api/sessoes/${s.id}/fotos?nome=mar.jpg&w=10&h=10&chave=abc123`;
+  const ida = await req(chave, { metodo: 'POST', bruto: JPG });
+  const volta = await req(chave, { metodo: 'POST', bruto: JPG });
+  assert.deepEqual([ida.status, volta.status, volta.dados.id], [201, 200, ida.dados.id]);
+  assert.equal((await req(`/api/sessoes/${s.id}`)).dados.pendentes, 2);
+  await req(`/api/sessoes/${s.id}/fotos/${ida.dados.id}`, { metodo: 'DELETE' });
+
   // sem a miniatura a foto ainda não aparece no totem
   let estado = (await req(`/api/sessoes/${s.id}`)).dados;
   assert.equal(estado.fotos.length, 0);
@@ -266,6 +274,10 @@ test('impressão direta: papel pela medida e leitura da resposta do Windows', as
     assert.equal(r.fase, 'preparo');
   }
 
+  // a folha que está indo agora, lida das linhas do script
+  const { folhaEnviando } = require('../server.js');
+  assert.deepEqual(['{"enviando":3,"total":20}\r', '{"ok":true}', 'lixo', ''].map(folhaEnviando), [3, 0, 0, 0]);
+
   // itens que foram inteiros: um item com cópias pela metade não conta como enviado
   const { itensEnviados } = require('../server.js');
   const itens = [{ n: 1, copias: 2 }, { n: 3, copias: 3 }, { n: 4, copias: 1 }];
@@ -300,6 +312,11 @@ test('impressão direta: papel pela medida e leitura da resposta do Windows', as
     const g2 = (await req('/api/admin/pedidos', { admin: token })).dados.pedidos.find((x) => x.id === p2.id);
     assert.deepEqual([g2.status, g2.erro], ['falhou', 'A impressão parou: 6 de 38 folhas']);
     assert.deepEqual(g2.enviados, []);
+    assert.deepEqual((await req(`/api/pedidos/${p2.id}/andamento`)).dados, { folha: 0, total: 0 });
+    // cancelar só vale para pedido que ainda não terminou
+    assert.equal((await req(`/api/pedidos/${p2.id}/concluir`, { metodo: 'POST', corpo: { cancelado: true } })).status, 409);
+    assert.equal((await req(`/api/pedidos/${p.id}/concluir`, { metodo: 'POST', corpo: { cancelado: true } })).status, 200);
+    assert.equal((await req('/api/admin/pedidos', { admin: token })).dados.pedidos.find((x) => x.id === p.id).status, 'cancelado');
     // o que já foi para a impressora fica anotado (só itens do pedido), para não ser repetido
     await req(`/api/pedidos/${p2.id}/concluir`, { metodo: 'POST', corpo: { falhou: true, erro: 'parou', enviados: [1, 77, 'x'] } });
     assert.deepEqual((await req('/api/admin/pedidos', { admin: token })).dados.pedidos.find((x) => x.id === p2.id).enviados, [1]);

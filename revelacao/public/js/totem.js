@@ -31,6 +31,7 @@ const E = {
   aCaminho: new Set(), // fotos já enviadas por este computador que ainda não apareceram na tela
   removidas: new Set(), // fotos retiradas do pedido: nunca voltam, mesmo que uma consulta antiga as traga
   ocupado: false,
+  cancelar: false, // pediram para cancelar enquanto o pedido é preparado
   ultimoToque: Date.now(),
 };
 
@@ -272,7 +273,12 @@ async function consultarSessao(minha) {
       if (E.tela === 'pedido') $('#grade-cartoes').append(cartao(foto));
     }
     if (E.sessao !== minha) return;
-    if (novas.length || s.pendentes) tocou();
+    const respondeu = s.continuou && s.continuou !== minha.continuou; // "Continuar" no celular
+    minha.continuou = s.continuou;
+    if (novas.length || s.pendentes || respondeu) {
+      tocou();
+      if (perguntaAberta) perguntaAberta.continuar();
+    }
     atualizarGaleria(s);
     if (novas.length && E.tela === 'pedido') atualizarResumo();
   } catch (e) {
@@ -864,6 +870,17 @@ async function registrar(pedido, corpo) {
   return false;
 }
 
+/** Dá para cancelar só enquanto nada foi para a impressora. */
+function permitirCancelar(sim) {
+  const b = $('#imp-cancelar');
+  b.classList.toggle('invisivel', !sim);
+  b.textContent = 'Cancelar';
+  b.removeAttribute('aria-busy');
+}
+function cancelarSePediram() {
+  if (E.cancelar) throw Object.assign(new Error('Cancelado.'), { cancelado: true });
+}
+
 function progresso(fracao, titulo, texto) {
   const pct = Math.round(Math.min(1, Math.max(0, fracao)) * 100);
   $('#imp-barra').setAttribute('aria-valuenow', String(pct));
@@ -903,6 +920,8 @@ async function revelar() {
   const urls = [];
   irPara('imprimindo');
   progresso(0, 'Preparando suas fotos', 'Só um instante.');
+  E.cancelar = false;
+  permitirCancelar(true);
   await carregarLetras();
   let pedido = null;
   try {
@@ -921,6 +940,7 @@ async function revelar() {
     const grupos = new Map();
     const mascaras = new Map();
     for (const [i, p] of plano.entries()) {
+      cancelarSePediram();
       progresso((i / n) * pesoPreparo, null, `${p.folha ? 'Folha' : 'Foto'} ${i + 1} de ${n}`);
       let blob;
       let papel = p.fmt;
@@ -954,13 +974,17 @@ async function revelar() {
       grupos.set(papel.id, g);
       tocou();
     }
+    cancelarSePediram();
+    permitirCancelar(false);
     let via = '';
+    const inicio = Date.now();
     if (E.cfg.imprimir) {
       progresso(pesoPreparo, 'Revelando suas fotos', 'Enviando para a impressora.');
       const r = await imprimirPedido({
         pedidoId: pedido.id,
         grupos: [...grupos.values()],
         modo: E.cfg.modoImpressao,
+        aoEnviar: (folha, total) => progresso(pesoPreparo + ((folha - 1) / total) * (1 - pesoPreparo), null, `Folha ${folha} de ${total} indo para a impressora.`),
         progresso: (feitas, total) => {
           progresso(pesoPreparo + (feitas / total) * (1 - pesoPreparo), null, `${feitas} de ${plural(total, 'cópia', 'cópias')}`);
           tocou();
@@ -970,9 +994,17 @@ async function revelar() {
     }
     const registrado = await registrar(pedido, { impresso: E.cfg.imprimir, via });
     progresso(1);
-    mostrarPronto(pedido, registrado);
+    const folhas = [...grupos.values()].reduce((s, g) => s + g.folhas.length, 0);
+    mostrarPronto(pedido, registrado, E.cfg.imprimir ? tempoDeSaida(folhas, inicio) : '');
   } catch (e) {
     E.ocupado = false;
+    if (e.cancelado) {
+      if (pedido) api(`/api/pedidos/${pedido.id}/concluir`, { metodo: 'POST', corpo: { cancelado: true } }).catch(() => {});
+      montarPedido();
+      irPara('pedido');
+      $('#revelar').focus();
+      return;
+    }
     if (e.impressao && pedido) {
       // já pode ter saído folha: o pedido fica salvo e a reimpressão é escolhida no Painel, folha a folha
       const registrado = await registrar(pedido, { falhou: true, erro: e.message, enviados: e.enviados });
@@ -994,14 +1026,26 @@ async function revelar() {
   }
 }
 
-function mostrarPronto(pedido, registrado) {
+const SEGUNDOS_POR_FOLHA = 10; // a sublimação leva uns 10 s por folha
+
+/** Quanto falta para a última folha sair, descontando o que já passou desde o começo do envio. */
+function tempoDeSaida(folhas, inicio) {
+  const resta = folhas * SEGUNDOS_POR_FOLHA - (Date.now() - inicio) / 1000;
+  if (resta <= 0) return '';
+  const min = Math.ceil(resta / 60);
+  const quando = resta < 60 ? 'menos de 1 minuto' : `cerca de ${plural(min, 'minuto', 'minutos')}`;
+  if (folhas === 1) return `${BALCAO ? 'A' : 'Sua'} folha sai em ${quando}.`;
+  return `${BALCAO ? 'As' : 'Suas'} ${folhas} folhas saem em ${quando}.`;
+}
+
+function mostrarPronto(pedido, registrado, saida) {
   const antiga = E.sessao;
   E.sessao = null; // encerra a sondagem; as fotos do cliente são apagadas agora
   E.fotos = [];
   E.ocupado = false;
   if (antiga) api(`/api/sessoes/${antiga.id}`, { metodo: 'DELETE' }).catch(() => {});
   $('#pronto-numero').textContent = String(pedido.numero).padStart(4, '0');
-  $('#pronto-texto').textContent = E.cfg.mensagemFinal;
+  $('#pronto-texto').textContent = [saida, E.cfg.mensagemFinal].filter(Boolean).join(' ');
   const alerta = $('#pronto-aviso');
   alerta.hidden = registrado;
   alerta.textContent = registrado
@@ -1012,7 +1056,7 @@ function mostrarPronto(pedido, registrado) {
   balcao.textContent = balcao.hidden ? '' : `Total ${brl(pedido.total)} — pague no balcão.`;
   if (BALCAO) {
     const cliente = $('#cliente').value.trim();
-    $('#pronto-texto').textContent = `${E.cfg.imprimir ? 'Enviado para a impressora' : 'Fotos salvas na pasta de pedidos'}${cliente ? ` — ${cliente}` : ''}.`;
+    $('#pronto-texto').textContent = `${E.cfg.imprimir ? 'Enviado para a impressora' : 'Fotos salvas na pasta de pedidos'}${cliente ? ` — ${cliente}` : ''}.${saida ? ` ${saida}` : ''}`;
     $('#pronto-volta').textContent = '';
     irPara('pronto');
     return;
@@ -1031,15 +1075,25 @@ function mostrarPronto(pedido, registrado) {
 /* ───────────── ociosidade ───────────── */
 
 let perguntaAberta = null;
+/** Com um celular conectado, a pessoa pode estar escolhendo fotos nele: a tela de envio espera mais. */
+const comCelular = () => E.tela === 'fotos' && ultimaSessao.conectado;
 setInterval(() => {
   if (BALCAO || !E.cfg || perguntaAberta || E.ocupado) return;
   if (E.tela !== 'fotos' && E.tela !== 'pedido') return;
-  if (Date.now() - E.ultimoToque < E.cfg.ociosoSeg * 1000) return;
-  let resta = 20;
+  if (Date.now() - E.ultimoToque < E.cfg.ociosoSeg * 1000 * (comCelular() ? 3 : 1)) return;
+  const minha = E.sessao;
+  let resta = comCelular() ? 45 : 20; // tempo de pegar o celular, que mostra o mesmo aviso
+  const avisarCelular = (segundos) => api(`/api/sessoes/${minha.id}/aviso`, { metodo: 'POST', corpo: { segundos } }).catch(() => {});
   const conta = el('strong', {}, String(resta));
   const fim = () => {
     clearInterval(relogio);
     perguntaAberta = null;
+  };
+  const continuar = () => {
+    fim();
+    m.fechar();
+    tocou();
+    avisarCelular(0);
   };
   const m = abrirModal(
     el(
@@ -1060,22 +1114,20 @@ setInterval(() => {
         botao('Continuar aqui', {
           variante: 'primary',
           classe: 'btn-lg',
-          onclick: () => {
-            fim();
-            m.fechar();
-            tocou();
-          },
+          onclick: continuar,
         }),
       ),
     ),
   );
-  perguntaAberta = m;
-  const relogio = setInterval(() => {
-    conta.textContent = String(--resta);
-    if (resta <= 0) {
-      fim();
-      reiniciar();
-    }
+  perguntaAberta = { continuar };
+  avisarCelular(resta);
+  const relogio = setInterval(async () => {
+    conta.textContent = String(Math.max(0, --resta));
+    if (resta !== 0) return;
+    await receberNovas(minha); // última chance: o cliente pode ter acabado de responder no celular
+    if (!perguntaAberta || E.sessao !== minha) return;
+    fim();
+    reiniciar();
   }, 1000);
 }, 1000);
 
@@ -1137,6 +1189,11 @@ $('#continuar').addEventListener('click', () => {
 $('#mais-fotos').addEventListener('click', () => irPara('fotos'));
 $('#revelar').addEventListener('click', (e) => ocupar(e.currentTarget, 'Conferindo…', revisarPedido));
 $('#novo').addEventListener('click', reiniciar);
+$('#imp-cancelar').addEventListener('click', (e) => {
+  E.cancelar = true;
+  e.currentTarget.textContent = 'Cancelando…';
+  e.currentTarget.setAttribute('aria-busy', 'true');
+});
 $('#borda').addEventListener('change', (e) => {
   E.borda = e.target.checked;
   for (const f of E.fotos) {

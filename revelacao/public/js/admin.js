@@ -141,13 +141,13 @@ function trocarAba(nome) {
 
 /* — pedidos — */
 
-const ESTADOS = { impresso: 'Impresso', salvo: 'Salvo na pasta', recebendo: 'Incompleto', falhou: 'Parou na impressão' };
+const ESTADOS = { impresso: 'Impresso', salvo: 'Salvo na pasta', recebendo: 'Incompleto', falhou: 'Parou na impressão', cancelado: 'Cancelado' };
 const dataHora = (iso) => new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 async function carregarPedidos() {
   const { pedidos } = await adm('/api/admin/pedidos');
   const hoje = new Date().toDateString();
-  const deHoje = pedidos.filter((p) => new Date(p.criado).toDateString() === hoje && p.status !== 'recebendo');
+  const deHoje = pedidos.filter((p) => new Date(p.criado).toDateString() === hoje && p.status !== 'recebendo' && p.status !== 'cancelado');
   const soma = (lista, campo) => lista.reduce((s, p) => s + p[campo], 0);
   const indicador = (rotulo, valor) => el('div', { class: 'indicador' }, el('span', { class: 'rotulo' }, rotulo), el('strong', {}, valor));
   $('#indicadores').replaceChildren(
@@ -292,7 +292,16 @@ async function reimprimir(p) {
   };
   marcarReimpressao(p.id, true);
   try {
-    await imprimirPedido({ pedidoId: p.id, grupos: montar, modo: dados.config.modoImpressao, itens: escolhidos });
+    await imprimirPedido({
+      pedidoId: p.id,
+      grupos: montar,
+      modo: dados.config.modoImpressao,
+      itens: escolhidos,
+      aoEnviar: (folha, total) => {
+        const b = $(`[data-reimprimir="${p.id}"] span`);
+        if (b) b.textContent = `Folha ${folha} de ${total}…`;
+      },
+    });
     modal('Enviado para a impressora', `${plural(escolhidos.length, 'item reenviado', 'itens reenviados')} do pedido ${String(p.numero).padStart(4, '0')}.`, [['Entendi', null]]);
   } finally {
     marcarReimpressao(p.id, false);
@@ -453,7 +462,7 @@ function montarForm() {
       el('small', {}, 'O programa nunca cobra. Com esta opção ligada, ele só mostra o total para o cliente pagar no balcão.'),
       el('div', { class: 'dupla' }, campo('Máximo de fotos por pedido', comRegra(numero('maxFotos', c.maxFotos, { min: '1', max: '500' }), regraInteiro(1, 500, 300))), campo('Máximo de cópias por foto', comRegra(numero('maxCopias', c.maxCopias, { min: '1', max: '99' }), regraInteiro(1, 99, 20)))),
       chave('permitirBorda', 'Oferecer borda branca', c.permitirBorda),
-      el('div', { class: 'dupla' }, campo('Largura da borda (mm)', comRegra(texto('bordaMm', comVirgula(c.bordaMm), { inputmode: 'decimal' }), regraMedida(0, 20, '4'))), campo('Voltar ao início sem toque (s)', comRegra(numero('ociosoSeg', c.ociosoSeg, { min: '30', max: '900' }), regraInteiro(30, 900, 120)))),
+      el('div', { class: 'dupla' }, campo('Largura da borda (mm)', comRegra(texto('bordaMm', comVirgula(c.bordaMm), { inputmode: 'decimal' }), regraMedida(0, 20, '4'))), campo('Voltar ao início sem toque (s)', comRegra(numero('ociosoSeg', c.ociosoSeg, { min: '30', max: '900' }), regraInteiro(30, 900, 120)), 'Com um celular conectado, a tela de envio espera 3 vezes mais.')),
     ),
     bloco(
       'Fotos pelo celular (só no totem)',

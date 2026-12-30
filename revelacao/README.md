@@ -113,7 +113,7 @@ O mesmo programa tem um modo **totem**: tela touch em tela cheia para o próprio
 - Para usar: dois cliques em **`Iniciar-Totem.bat`** (ou abra `http://localhost:3000/totem`). Painel: 5 toques seguidos no logo.
 - O envio pelo celular usa um **túnel seguro da Cloudflare** (gratuito, sem cadastro), que só é aberto quando a tela do totem é usada — o balcão nunca abre. O `cloudflared` é baixado na primeira vez. Pela internet só existe a página de envio; painel, pedidos e configurações não respondem por ela.
 - Sem internet, o QR Code passa a usar o Wi-Fi da loja (cadastre nome e senha no painel para o totem mostrar um QR de Wi-Fi).
-- As fotos que o cliente envia são apagadas do totem ao fim do pedido, ao recomeçar e depois de um tempo sem toque. As cópias prontas para impressão ficam em `dados\pedidos` pelo prazo de *Configurações → Impressão → Guardar pedidos por* (7 dias, se ninguém mudar), e a página do celular avisa isso.
+- As fotos que o cliente envia são apagadas do totem ao fim do pedido, ao recomeçar e depois de um tempo sem toque (com um celular conectado, a tela de envio espera 3 vezes mais, e o aviso aparece também no celular). As cópias prontas para impressão ficam em `dados\pedidos` pelo prazo de *Configurações → Impressão → Guardar pedidos por* (7 dias, se ninguém mudar), e a página do celular avisa isso.
 - Esse túnel gratuito não tem garantia de disponibilidade; para um endereço fixo, use um túnel com conta na Cloudflare apontando para `http://localhost:3001` e informe o endereço em *Configurações → Endereço fixo do QR Code*.
 
 ## Para quem for mexer no código

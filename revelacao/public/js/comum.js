@@ -21,8 +21,8 @@ export const brl = (v) => 'R$ ' + Number(v).toFixed(2).replace('.', ',').replace
 export const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 
 /** fetch que fala JSON e transforma erro do servidor em Error com a mensagem pronta para o cliente. */
-export async function api(caminho, { metodo = 'GET', corpo, bruto, cabecalhos = {} } = {}) {
-  const opts = { method: metodo, headers: { ...cabecalhos } };
+export async function api(caminho, { metodo = 'GET', corpo, bruto, cabecalhos = {}, sinal } = {}) {
+  const opts = { method: metodo, headers: { ...cabecalhos }, signal: sinal };
   if (bruto) opts.body = bruto;
   else if (corpo !== undefined) {
     opts.body = JSON.stringify(corpo);
@@ -162,25 +162,33 @@ export async function prepararFoto(arquivo) {
   }
 }
 
-/** Envia uma foto preparada para a sessão. `progresso(0..1)` é opcional. */
-export function enviarFoto(sessao, nome, preparada, progresso) {
+/**
+ * Envia uma foto preparada para a sessão. `progresso(0..1)` e `sinal` (AbortSignal) são opcionais.
+ * Pode ser chamada de novo com a mesma `preparada` depois de uma falha: continua de onde parou e,
+ * pela chave, o servidor nunca guarda a mesma foto duas vezes.
+ */
+export async function enviarFoto(sessao, nome, preparada, { progresso, sinal } = {}) {
+  preparada.chave = preparada.chave || [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  preparada.id = preparada.id || (await subirOriginal(sessao, nome, preparada, progresso, sinal));
+  await api(`/api/sessoes/${sessao}/fotos/${preparada.id}/mini`, { metodo: 'POST', bruto: preparada.mini, sinal });
+  return preparada.id;
+}
+
+function subirOriginal(sessao, nome, preparada, progresso, sinal) {
   return new Promise((resolve, reject) => {
-    const q = new URLSearchParams({ nome, w: preparada.w, h: preparada.h });
+    const q = new URLSearchParams({ nome, w: preparada.w, h: preparada.h, chave: preparada.chave });
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `/api/sessoes/${sessao}/fotos?${q}`);
     xhr.responseType = 'json';
     xhr.upload.onprogress = (e) => e.lengthComputable && progresso && progresso(e.loaded / e.total);
     xhr.onerror = () => reject(new Error('A conexão caiu. Tente de novo.'));
-    xhr.onload = async () => {
+    xhr.onload = () => {
       const dados = xhr.response || {};
       if (xhr.status >= 300) return reject(Object.assign(new Error(dados.erro || 'Não consegui enviar esta foto.'), { status: xhr.status }));
-      try {
-        await api(`/api/sessoes/${sessao}/fotos/${dados.id}/mini`, { metodo: 'POST', bruto: preparada.mini });
-        resolve(dados.id);
-      } catch (e) {
-        reject(e);
-      }
+      resolve(dados.id);
     };
+    xhr.onabort = () => reject(new Error('O envio foi interrompido.'));
+    if (sinal) sinal.addEventListener('abort', () => xhr.abort());
     xhr.send(preparada.original);
   });
 }
