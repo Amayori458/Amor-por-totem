@@ -302,8 +302,67 @@ async function reimprimir(p) {
 
 /* — configurações — */
 
+/* Conferência dos campos: cada um tem uma regra (texto → mensagem de erro, ou '' se estiver certo).
+   O aviso aparece embaixo do campo ao sair dele e some assim que o valor fica certo. */
+const regras = new WeakMap();
+let proximoId = 0;
+
+function conferir(entrada) {
+  const mensagem = regras.get(entrada)(entrada.value.trim());
+  let alvo = entrada.nextElementSibling?.classList.contains('erro-campo') ? entrada.nextElementSibling : null;
+  if (mensagem) {
+    if (!alvo) {
+      alvo = el('small', { class: 'erro-campo', role: 'alert', id: `erro-${++proximoId}` });
+      entrada.after(alvo);
+    }
+    if (alvo.textContent !== mensagem) alvo.textContent = mensagem;
+    entrada.setAttribute('aria-invalid', 'true');
+  } else {
+    alvo?.remove();
+    entrada.removeAttribute('aria-invalid');
+  }
+  const descricao = [mensagem && alvo.id, entrada.dataset.dica].filter(Boolean).join(' ');
+  if (descricao) entrada.setAttribute('aria-describedby', descricao);
+  else entrada.removeAttribute('aria-describedby');
+  return !mensagem;
+}
+const comRegra = (entrada, regra) => {
+  regras.set(entrada, regra);
+  return entrada;
+};
+
+/** Aceita 2,50 · 2.50 · R$ 1.250,00. Devolve NaN quando não dá para ter certeza do valor. */
+function lerPreco(v) {
+  const s = String(v).replace(/^\s*R\$/i, '').trim();
+  if (/^\d{1,3}(\.\d{3})+,\d{1,2}$/.test(s)) return Number(s.replaceAll('.', '').replace(',', '.'));
+  return /^\d+([.,]\d{1,2})?$/.test(s) ? Number(s.replace(',', '.')) : NaN;
+}
+/** Medida em milímetros: 102 · 101,6 · 101.6 */
+const lerMedida = (v) => (/^\d+([.,]\d+)?$/.test(String(v).trim()) ? Number(String(v).trim().replace(',', '.')) : NaN);
+const comVirgula = (n) => String(n).replace('.', ',');
+
+const dentro = (n, min, max) => Number.isFinite(n) && n >= min && n <= max;
+const regraNome = (exemplo) => (v) => (v ? '' : `Escreva um nome. Exemplo: ${exemplo}`);
+const regraPreco = (v) => (dentro(lerPreco(v), 0, 9999) ? '' : 'Escreva o preço. Exemplo: 2,50 (ou 0)');
+const regraMedida = (min, max, exemplo) => (v) => (dentro(lerMedida(v), min, max) ? '' : `De ${min} a ${max} mm. Exemplo: ${exemplo}`);
+const regraInteiro = (min, max, exemplo) => (v) => (/^\d+$/.test(v) && dentro(Number(v), min, max) ? '' : `Número inteiro de ${min} a ${max}. Exemplo: ${exemplo}`);
+const regraEndereco = (v) => {
+  try {
+    if (!v || /^https?:$/.test(new URL(v).protocol)) return '';
+  } catch {}
+  return 'Escreva o endereço inteiro. Exemplo: https://fotos.sualoja.com.br';
+};
+const regraPin = (v) => (!v || /^\d{4,8}$/.test(v) ? '' : 'De 4 a 8 números, sem letras. Exemplo: 482615');
+
 function campo(rotulo, entrada, dica) {
-  return el('label', { class: 'campo' }, el('span', {}, rotulo), entrada, dica && el('small', {}, dica));
+  const small = dica && el('small', { id: `dica-${++proximoId}` }, dica);
+  // o nome do campo é só o rótulo; a dica e o aviso de erro entram como descrição
+  entrada.setAttribute('aria-label', rotulo);
+  if (small) {
+    entrada.dataset.dica = small.id;
+    entrada.setAttribute('aria-describedby', small.id);
+  }
+  return el('label', { class: 'campo' }, el('span', {}, rotulo), entrada, small);
 }
 const texto = (nome, valor, extra = {}) => el('input', { type: 'text', name: nome, value: valor ?? '', ...extra });
 const numero = (nome, valor, extra = {}) => el('input', { type: 'number', name: nome, value: String(valor), inputmode: 'decimal', ...extra });
@@ -316,10 +375,10 @@ function linhaFormato(f) {
     'tr',
     {},
     el('td', {}, el('input', { type: 'checkbox', 'data-f': 'ativo', checked: f.ativo, 'aria-label': 'Ativo' })),
-    el('td', {}, el('input', { type: 'text', 'data-f': 'nome', value: f.nome, maxlength: '20', 'aria-label': 'Nome' })),
-    el('td', {}, el('input', { type: 'number', 'data-f': 'largura', value: String(f.largura), min: '20', max: '620', step: '0.1', 'aria-label': 'Largura em mm' })),
-    el('td', {}, el('input', { type: 'number', 'data-f': 'altura', value: String(f.altura), min: '20', max: '620', step: '0.1', 'aria-label': 'Altura em mm' })),
-    el('td', {}, el('input', { type: 'number', 'data-f': 'preco', value: String(f.preco), min: '0', step: '0.01', 'aria-label': 'Preço por cópia' })),
+    el('td', {}, comRegra(el('input', { type: 'text', 'data-f': 'nome', value: f.nome, maxlength: '20', 'aria-label': 'Nome' }), regraNome('10x15'))),
+    el('td', {}, comRegra(el('input', { type: 'text', inputmode: 'decimal', 'data-f': 'largura', value: comVirgula(f.largura), 'aria-label': 'Largura em mm' }), regraMedida(20, 620, '102'))),
+    el('td', {}, comRegra(el('input', { type: 'text', inputmode: 'decimal', 'data-f': 'altura', value: comVirgula(f.altura), 'aria-label': 'Altura em mm' }), regraMedida(20, 620, '152'))),
+    el('td', {}, comRegra(el('input', { type: 'text', inputmode: 'decimal', 'data-f': 'preco', value: comVirgula(f.preco.toFixed(2)), 'aria-label': 'Preço por cópia' }), regraPreco)),
     el('td', {}, botao('', { iconeNome: 'lixo', 'aria-label': 'Remover tamanho', onclick: () => tr.remove() })),
   );
   tr.dataset.id = f.id || '';
@@ -370,9 +429,9 @@ function montarForm() {
               'tr',
               {},
               el('td', {}, el('input', { type: 'checkbox', 'data-m': 'ativo', checked: m.ativo, 'aria-label': 'Ativo' })),
-              el('td', {}, el('input', { type: 'text', 'data-m': 'nome', value: m.nome, maxlength: '30', 'aria-label': 'Nome' })),
+              el('td', {}, comRegra(el('input', { type: 'text', 'data-m': 'nome', value: m.nome, maxlength: '30', 'aria-label': 'Nome' }), regraNome('Ímã 6,5x9'))),
               el('td', {}, descricao),
-              el('td', {}, el('input', { type: 'number', 'data-m': 'preco', value: String(m.preco), min: '0', step: '0.01', 'aria-label': 'Preço' })),
+              el('td', {}, comRegra(el('input', { type: 'text', inputmode: 'decimal', 'data-m': 'preco', value: comVirgula(m.preco.toFixed(2)), 'aria-label': 'Preço' }), regraPreco)),
             );
             tr.dataset.id = m.id;
             return tr;
@@ -383,8 +442,8 @@ function montarForm() {
     bloco(
       'Loja',
       '',
-      campo('Nome da loja', texto('loja', c.loja, { maxlength: '60' })),
-      campo('Frase da tela inicial', texto('chamada', c.chamada, { maxlength: '80' })),
+      campo('Nome da loja', comRegra(texto('loja', c.loja, { maxlength: '60' }), regraNome('Amor por Fotos'))),
+      campo('Frase da tela inicial', comRegra(texto('chamada', c.chamada, { maxlength: '80' }), (v) => (v ? '' : 'Escreva uma frase. Exemplo: Revele suas fotos na hora'))),
       campo('Mensagem ao terminar', texto('mensagemFinal', c.mensagemFinal, { maxlength: '160' })),
     ),
     bloco(
@@ -392,16 +451,16 @@ function montarForm() {
       '',
       chave('mostrarPrecos', 'Mostrar preços e total (pagamento no balcão)', c.mostrarPrecos),
       el('small', {}, 'O programa nunca cobra. Com esta opção ligada, ele só mostra o total para o cliente pagar no balcão.'),
-      el('div', { class: 'dupla' }, campo('Máximo de fotos por pedido', numero('maxFotos', c.maxFotos, { min: '1', max: '500' })), campo('Máximo de cópias por foto', numero('maxCopias', c.maxCopias, { min: '1', max: '99' }))),
+      el('div', { class: 'dupla' }, campo('Máximo de fotos por pedido', comRegra(numero('maxFotos', c.maxFotos, { min: '1', max: '500' }), regraInteiro(1, 500, 300))), campo('Máximo de cópias por foto', comRegra(numero('maxCopias', c.maxCopias, { min: '1', max: '99' }), regraInteiro(1, 99, 20)))),
       chave('permitirBorda', 'Oferecer borda branca', c.permitirBorda),
-      el('div', { class: 'dupla' }, campo('Largura da borda (mm)', numero('bordaMm', c.bordaMm, { min: '0', max: '20', step: '0.5' })), campo('Voltar ao início sem toque (s)', numero('ociosoSeg', c.ociosoSeg, { min: '30', max: '900' }))),
+      el('div', { class: 'dupla' }, campo('Largura da borda (mm)', comRegra(texto('bordaMm', comVirgula(c.bordaMm), { inputmode: 'decimal' }), regraMedida(0, 20, '4'))), campo('Voltar ao início sem toque (s)', comRegra(numero('ociosoSeg', c.ociosoSeg, { min: '30', max: '900' }), regraInteiro(30, 900, 120)))),
     ),
     bloco(
       'Fotos pelo celular (só no totem)',
       '',
       chave('internet', 'Receber pelo 4G/5G do cliente (sem Wi-Fi da loja)', c.internet),
       el('small', { id: 'estado-tunel' }, textoTunel()),
-      campo('Endereço fixo do QR Code (opcional)', texto('enderecoPublico', c.enderecoPublico, { placeholder: 'automático' }), `Só preencha se você tiver um domínio próprio apontando para a porta ${dados.portaInternet} deste computador. Vazio, o totem escolhe sozinho. Rede local encontrada: ${rede}.`),
+      campo('Endereço fixo do QR Code (opcional)', comRegra(texto('enderecoPublico', c.enderecoPublico, { placeholder: 'automático' }), regraEndereco), `Só preencha se você tiver um domínio próprio apontando para a porta ${dados.portaInternet} deste computador. Vazio, o totem escolhe sozinho. Rede local encontrada: ${rede}.`),
       el('div', { class: 'dupla' }, campo('Wi-Fi da loja (nome)', texto('wifi.ssid', c.wifi.ssid, { maxlength: '32' })), campo('Senha do Wi-Fi', texto('wifi.senha', c.wifi.senha, { maxlength: '63' }))),
       el('small', {}, 'O Wi-Fi é o plano B: se o totem ficar sem internet, o QR Code passa a usar a rede da loja e um segundo código conecta o celular do cliente a ela.'),
       chave('pendrive', 'Aceitar pendrive ou cartão', c.pendrive),
@@ -424,14 +483,26 @@ function montarForm() {
         'Automático: o totem manda direto para a impressora escolhendo o papel pelo driver; se isso não estiver disponível, imprime pelo navegador na impressora padrão. Troque aqui se um dos dois caminhos não sair bem no teste.',
       ),
       el('small', {}, `Desligado, o totem só grava as fotos prontas na pasta de pedidos (${dados.pastaPedidos}) para você imprimir por outro programa.`),
-      el('div', { class: 'dupla' }, campo('Resolução (dpi)', numero('dpi', c.dpi, { min: '150', max: '600' })), campo('Guardar pedidos por (dias)', numero('diasGuardar', c.diasGuardar, { min: '0', max: '365' }), '0 = nunca apagar')),
+      el('div', { class: 'dupla' }, campo('Resolução (dpi)', comRegra(numero('dpi', c.dpi, { min: '150', max: '600' }), regraInteiro(150, 600, 300))), campo('Guardar pedidos por (dias)', comRegra(numero('diasGuardar', c.diasGuardar, { min: '0', max: '365' }), regraInteiro(0, 365, 7)), '0 = nunca apagar')),
     ),
-    bloco('Segurança', '', campo('Novo PIN do painel', texto('novoPin', '', { inputmode: 'numeric', maxlength: '8', placeholder: 'deixe vazio para manter' }), 'De 4 a 8 números.')),
+    bloco('Segurança', '', campo('Novo PIN do painel', comRegra(texto('novoPin', '', { inputmode: 'numeric', maxlength: '8', placeholder: 'deixe vazio para manter' }), regraPin), 'De 4 a 8 números.')),
   );
+}
+
+/** Confere tudo antes de salvar; se algo estiver errado, avisa e leva até o primeiro campo. */
+function podeSalvar(f) {
+  const errados = $$('input', f).filter((x) => regras.has(x) && !conferir(x));
+  const semTamanho = !$$('#tabela-formatos [data-f="ativo"]', f).some((x) => x.checked);
+  const aviso = errados.length ? `Não salvei: ${plural(errados.length, 'campo precisa', 'campos precisam')} de correção.` : semTamanho ? 'Não salvei: deixe pelo menos um tamanho de foto ativo.' : '';
+  $('#salvo').textContent = aviso;
+  $('#salvo').classList.toggle('erro', !!aviso);
+  if (aviso) (errados[0] || $('#tabela-formatos input', f))?.focus();
+  return !aviso;
 }
 
 async function salvar() {
   const f = $('#form');
+  if (!podeSalvar(f)) return;
   const v = (nome) => f.elements[nome];
   const novo = {
     loja: v('loja').value,
@@ -441,7 +512,7 @@ async function salvar() {
     maxFotos: Number(v('maxFotos').value),
     maxCopias: Number(v('maxCopias').value),
     permitirBorda: v('permitirBorda').checked,
-    bordaMm: Number(v('bordaMm').value),
+    bordaMm: lerMedida(v('bordaMm').value),
     ociosoSeg: Number(v('ociosoSeg').value),
     internet: v('internet').checked,
     enderecoPublico: v('enderecoPublico').value,
@@ -453,16 +524,16 @@ async function salvar() {
     diasGuardar: Number(v('diasGuardar').value),
     modelos: $$('#tabela-modelos tbody tr', f).map((tr) => {
       const c = (n) => $(`[data-m="${n}"]`, tr);
-      return { id: tr.dataset.id, nome: c('nome').value, preco: Number(c('preco').value), ativo: c('ativo').checked };
+      return { id: tr.dataset.id, nome: c('nome').value, preco: lerPreco(c('preco').value), ativo: c('ativo').checked };
     }),
     formatos: $$('#tabela-formatos tbody tr', f).map((tr) => {
       const c = (n) => $(`[data-f="${n}"]`, tr);
-      return { id: tr.dataset.id, nome: c('nome').value, largura: Number(c('largura').value), altura: Number(c('altura').value), preco: Number(c('preco').value), ativo: c('ativo').checked };
+      return { id: tr.dataset.id, nome: c('nome').value, largura: lerMedida(c('largura').value), altura: lerMedida(c('altura').value), preco: lerPreco(c('preco').value), ativo: c('ativo').checked };
     }),
   };
   const novoPin = v('novoPin').value.trim();
-  if (novoPin && !/^\d{4,8}$/.test(novoPin)) return modal('PIN inválido', 'O PIN deve ter de 4 a 8 números.', [['Entendi', null]]);
-  const resp = await adm('/api/admin/config', { metodo: 'PUT', corpo: novo });
+  f.inert = true; // o formulário é refeito com o que ficou salvo: nada digitado agora pode se perder
+  const resp = await adm('/api/admin/config', { metodo: 'PUT', corpo: novo }).finally(() => (f.inert = false));
   if (novoPin) {
     await adm('/api/admin/pin', { metodo: 'POST', corpo: { novo: novoPin } });
     dados.pinPadrao = false;
@@ -691,6 +762,12 @@ for (const voltar of $$('a.voltar')) {
   });
 }
 for (const b of $$('#abas .af-chip')) b.addEventListener('click', () => trocarAba(b.dataset.aba));
+// confere cada campo ao sair dele; enquanto houver aviso, reconfere a cada letra para ele sumir logo
+$('#form').addEventListener('focusout', (e) => regras.has(e.target) && conferir(e.target));
+$('#form').addEventListener('input', (e) => {
+  if (regras.has(e.target) && e.target.hasAttribute('aria-invalid')) conferir(e.target);
+  $('#salvo').textContent = '';
+});
 for (const [id, rotulo, fn] of [
   ['#atualizar', 'Atualizando…', carregarPedidos],
   ['#pasta', 'Abrindo a pasta…', () => adm('/api/admin/pasta', { metodo: 'POST', corpo: {} })],

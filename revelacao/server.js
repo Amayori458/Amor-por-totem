@@ -271,6 +271,50 @@ function limparEndereco(v) {
   }
 }
 
+/**
+ * Confere o que o Painel mandou salvar. Diferente de limparConfig (que conserta o arquivo do disco
+ * para o programa sempre abrir), aqui valor vazio ou fora do limite é recusado, nunca trocado calado.
+ */
+function conferirConfig(e) {
+  const vazio = (v) => typeof v !== 'string' || !v.trim();
+  const fora = (v, min, max) => typeof v !== 'number' || !Number.isFinite(v) || v < min || v > max;
+  const recusar = (mensagem) => {
+    throw erro(400, `Não salvei: ${mensagem}`);
+  };
+  const preco = (item) => {
+    if (fora(item.preco, 0, 9999)) recusar(`o preço de “${texto(item.nome, 30)}” precisa ser um valor de 0 a 9999, como 2,50.`);
+  };
+  if (e.loja !== undefined && vazio(e.loja)) recusar('escreva o nome da loja.');
+  if (e.chamada !== undefined && vazio(e.chamada)) recusar('escreva a frase da tela inicial.');
+  if (e.formatos !== undefined) {
+    if (!Array.isArray(e.formatos) || !e.formatos.some((f) => f && f.ativo !== false)) recusar('deixe pelo menos um tamanho de foto ativo.');
+    if (e.formatos.length > 12) recusar('o limite é de 12 tamanhos de foto.');
+    for (const f of e.formatos) {
+      if (!f || vazio(f.nome)) recusar('há um tamanho sem nome.');
+      if (fora(f.largura, 20, 620) || fora(f.altura, 20, 620)) recusar(`as medidas de “${texto(f.nome, 20)}” precisam ser de 20 a 620 mm.`);
+      preco(f);
+    }
+  }
+  // produto: o que não veio fica como está; o que veio precisa estar certo
+  for (const m of Array.isArray(e.modelos) ? e.modelos.filter(Boolean) : []) {
+    if (m.nome !== undefined && vazio(m.nome)) recusar('há um produto sem nome.');
+    if (m.preco !== undefined) preco(m);
+  }
+  for (const [campo, nome, min, max] of [
+    ['maxFotos', 'o máximo de fotos por pedido', 1, 500],
+    ['maxCopias', 'o máximo de cópias por foto', 1, 99],
+    ['bordaMm', 'a largura da borda', 0, 20],
+    ['ociosoSeg', 'o tempo sem toque', 30, 900],
+    ['dpi', 'a resolução', 150, 600],
+    ['diasGuardar', 'o prazo para guardar pedidos', 0, 365],
+  ]) {
+    if (e[campo] !== undefined && fora(e[campo], min, max)) recusar(`${nome} precisa ser um número de ${min} a ${max}.`);
+  }
+  if (e.enderecoPublico !== undefined && !(typeof e.enderecoPublico === 'string' && (!e.enderecoPublico.trim() || limparEndereco(e.enderecoPublico)))) {
+    recusar('o endereço fixo do QR Code precisa começar com https://.');
+  }
+}
+
 /** Mescla o que veio (do disco ou do painel) sobre a configuração atual, validando tudo. */
 function limparConfig(entrada, atual) {
   const e = entrada && typeof entrada === 'object' ? entrada : {};
@@ -1504,7 +1548,9 @@ const rotas = [
   }],
   ['PUT', /^\/api\/admin\/config$/, async (req, res) => {
     exigirAdmin(req);
-    config = limparConfig(await lerJsonCorpo(req), config);
+    const novo = await lerJsonCorpo(req);
+    conferirConfig(novo);
+    config = limparConfig(novo, config);
     await gravarJson(ARQ_CONFIG, config);
     if (!config.internet) pararTunel();
     else if (totemEmUso) iniciarTunel();

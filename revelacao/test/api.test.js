@@ -151,6 +151,35 @@ test('limparConfig valida o que vem do painel', () => {
   assert.deepEqual(c.wifi, { ssid: 'Loja', senha: 'x', tipo: 'WPA' });
 });
 
+test('painel: valor vazio ou fora do limite é recusado, e nada muda', async () => {
+  const { token } = (await req('/api/admin/entrar', { metodo: 'POST', corpo: { pin: '864213' } })).dados;
+  const antes = (await req('/api/admin/config', { admin: token })).dados.config;
+  const com = (muda) => {
+    const c = structuredClone(antes);
+    muda(c);
+    return req('/api/admin/config', { metodo: 'PUT', admin: token, corpo: c });
+  };
+  for (const [nome, muda] of [
+    ['preço vazio', (c) => (c.formatos[0].preco = null)],
+    ['preço negativo', (c) => (c.modelos[0].preco = -1)],
+    ['tamanho sem nome', (c) => (c.formatos[1].nome = ' ')],
+    ['medida pequena demais', (c) => (c.formatos[1].largura = 2)],
+    ['nenhum tamanho ativo', (c) => c.formatos.forEach((f) => (f.ativo = false))],
+    ['limite vazio', (c) => (c.maxFotos = null)],
+    ['limite zero', (c) => (c.maxCopias = 0)],
+    ['loja sem nome', (c) => (c.loja = '')],
+    ['endereço errado', (c) => (c.enderecoPublico = 'minha loja')],
+  ]) {
+    const r = await com(muda);
+    assert.equal(r.status, 400, nome);
+    assert.match(r.dados.erro, /^Não salvei: /, nome);
+  }
+  assert.deepEqual((await req('/api/admin/config', { admin: token })).dados.config, antes);
+  // só um campo, e a configuração que já estava gravada, continuam passando
+  assert.equal((await req('/api/admin/config', { metodo: 'PUT', admin: token, corpo: { mostrarPrecos: antes.mostrarPrecos } })).status, 200);
+  assert.equal((await com(() => {})).status, 200);
+});
+
 test('reconhece imagens pelo conteúdo e monta os argumentos do navegador', () => {
   assert.equal(tipoImagem(JPG), 'jpg');
   assert.equal(tipoImagem(Buffer.from('RIFF0000WEBPVP8 ')), 'webp');
