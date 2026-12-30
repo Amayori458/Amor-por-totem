@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type MutableRefObject, type ReactNode } from "react";
+import { lerValor } from "../server/parser.ts"; // a mesma leitura do servidor
 import { api, brl, Unauthorized, type Kind, type Meta, type Summary, type Tx } from "./api.ts";
 
 const TZ = "America/Sao_Paulo";
@@ -263,8 +264,19 @@ function Lancamentos({ txs, onOpen }: { txs: Tx[]; onOpen: (t: Tx) => void }) {
   );
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return <label className="field"><span>{label}</span>{children}</label>;
+/** Com `msgId`, guarda o lugar do aviso logo abaixo do campo; o campo aponta para ele com aria-describedby. */
+function Field({ label, children, msgId, error, note }: { label: string; children: ReactNode; msgId?: string; error?: string; note?: string }) {
+  const field = <label className="field"><span>{label}</span>{children}</label>;
+  if (!msgId) return field;
+  return <div>{field}<p id={msgId} className={error ? "error" : "muted"} aria-live="polite">{error || note}</p></div>;
+}
+
+/** O que dizer do valor digitado: ou o erro, ou exatamente o que vai ser gravado. */
+function lerCampoValor(texto: string): { error?: string; note?: string } {
+  const v = lerValor(texto);
+  if (!v?.cents) return { error: "Digite um valor maior que zero, como 25,90." };
+  if (v.duvida) return { error: `Não dá para ter certeza do valor “${texto.trim()}”. Escreva como 1500 ou 1500,00.` };
+  return { note: `Será gravado ${brl(v.cents)}` };
 }
 
 function TxForm({ guarda, meta, tx, onClose, onSaved }: { guarda: Guarda; meta: Meta; tx: Tx | null; onClose: () => void; onSaved: () => void }) {
@@ -278,6 +290,10 @@ function TxForm({ guarda, meta, tx, onClose, onSaved }: { guarda: Guarda; meta: 
   const [category, setCategory] = useState(tx?.category ?? "Outros");
   const [account, setAccount] = useState(tx?.account ?? meta.accounts[0]);
   const [when, setWhen] = useState(toLocal(tx?.occurred_at));
+  const [seen, setSeen] = useState<Record<string, boolean>>({});
+  // Conferir ao sair do campo, menos quando a saída é o toque num botão: o aviso empurraria o botão sob o dedo.
+  const pressing = useRef(false);
+  const leave = (field: string) => () => { if (!pressing.current && document.hasFocus()) setSeen((s) => ({ ...s, [field]: true })); };
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<"" | "salvar" | "excluir">("");
   const now = JSON.stringify([kind, amount, description, category, account, when]);
@@ -298,19 +314,22 @@ function TxForm({ guarda, meta, tx, onClose, onSaved }: { guarda: Guarda; meta: 
   };
   const save = (e: FormEvent) => {
     e.preventDefault();
+    if (lerCampoValor(amount).error) { setSeen((s) => ({ ...s, amount: true })); document.getElementById("valor")?.focus(); return; }
     const body = { kind, amount, description, category, account, occurred_at: new Date(when).toISOString() };
     if (!busy) run("salvar", () => api(tx ? `/transactions/${tx.id}` : "/transactions", { method: tx ? "PATCH" : "POST", body }));
   };
 
+  const amountMsg = seen.amount ? lerCampoValor(amount) : {};
+
   return (
-    <form onSubmit={save}>
+    <form onSubmit={save} noValidate onPointerDown={(e) => { pressing.current = !!(e.target as HTMLElement).closest("button"); }} onPointerUp={() => { pressing.current = false; }} onKeyDown={() => { pressing.current = false; }}>
       <div className="sheet-head"><h2>{tx ? "Editar lançamento" : "Novo lançamento"}</h2><button type="button" className="icon" aria-label="Fechar" disabled={!!busy} onClick={onClose}>✕</button></div>
       <div className="segmented" role="group" aria-label="Tipo">
         {(Object.keys(KIND_LABEL) as Kind[]).map((k) => (
           <button type="button" key={k} className={kind === k ? "active" : ""} aria-pressed={kind === k} onClick={() => pickKind(k)}>{KIND_LABEL[k]}</button>
         ))}
       </div>
-      <Field label="Valor (R$)"><input inputMode="decimal" placeholder="0,00" value={amount} onChange={(e) => setAmount(e.target.value)} required autoFocus={!tx} /></Field>
+      <Field label="Valor (R$)" msgId="valor-msg" {...amountMsg}><input id="valor" aria-describedby="valor-msg" aria-invalid={!!amountMsg.error} inputMode="decimal" placeholder="0,00" value={amount} onChange={(e) => setAmount(e.target.value)} onBlur={leave("amount")} required autoFocus={!tx} /></Field>
       <Field label="Descrição"><input value={description} maxLength={80} onChange={(e) => setDescription(e.target.value)} required /></Field>
       <div className="two">
         <Field label="Categoria"><select value={category} onChange={(e) => setCategory(e.target.value)}>{categories.map((c) => <option key={c}>{c}</option>)}</select></Field>

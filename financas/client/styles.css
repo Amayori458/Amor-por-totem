@@ -94,6 +94,8 @@ nav button.active { color: var(--accent); font-weight: 600; }
 .sheet-head h2 { font-size: 17px; }
 .field { display: grid; gap: 4px; min-width: 0; }
 .field > span { font-size: 13px; color: var(--muted); }
+.field + p:not(:empty) { margin-top: 4px; font-size: 14px; }
+[aria-invalid="true"] { border-color: var(--danger) !important; }
 input:not([type="checkbox"]), select, textarea { width: 100%; min-height: 46px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
 input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
