@@ -101,6 +101,7 @@ app.post("/api/ingest", wrap(async (req, res) => {
     ok: true,
     created: created.length,
     duplicates: parsed.length - created.length,
+    review: created.filter((t) => t.needs_review).length,
     // Texto curto para o Atalho exibir como notificação.
     message: created.length
       ? created.map((t) => `${t.kind === "income" ? "+" : t.kind === "expense" ? "−" : ""}${fmt(t.amount_cents)} ${t.description} (${t.category})`).join("\n")
@@ -116,6 +117,11 @@ app.get("/api/meta", requireAuth, wrap(async (_req, res) => {
 }));
 
 app.get("/api/transactions", requireAuth, wrap(async (req, res) => {
+  // O aviso do resumo conta as pendências de todos os meses; esta é a lista delas.
+  if (req.query.review === "1") {
+    const all = await db().query(`SELECT ${COLS} FROM transactions WHERE needs_review ORDER BY occurred_at DESC, id DESC LIMIT 500`);
+    return res.json(all.rows);
+  }
   const r = await db().query(
     `SELECT ${COLS} FROM transactions
      WHERE to_char(occurred_at AT TIME ZONE '${TZ}', 'YYYY-MM') = $1

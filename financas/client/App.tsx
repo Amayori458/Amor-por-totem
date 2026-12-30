@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type MutableRefObject, type ReactNode } from "react";
 import { lerValor } from "../server/parser.ts"; // a mesma leitura do servidor
-import { api, brl, Unauthorized, type Kind, type Meta, type Summary, type Tx } from "./api.ts";
+import { api, brl, Unauthorized, type Ingested, type Kind, type Meta, type Summary, type Tx } from "./api.ts";
 
 const TZ = "America/Sao_Paulo";
 const thisMonth = () => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date()).slice(0, 7);
@@ -13,8 +13,8 @@ const monthLabel = (m: string, short = false) => {
   const [y, mo] = m.split("-").map(Number);
   return new Date(Date.UTC(y, mo - 1, 15)).toLocaleDateString("pt-BR", short ? { month: "short" } : { month: "long", year: "numeric" });
 };
-const dayLabel = (iso: string) =>
-  new Date(iso).toLocaleDateString("pt-BR", { timeZone: TZ, weekday: "short", day: "2-digit", month: "short" });
+const dayLabel = (iso: string, year = false) =>
+  new Date(iso).toLocaleDateString("pt-BR", { timeZone: TZ, weekday: "short", day: "2-digit", month: "short", year: year ? "numeric" : undefined });
 const KIND_LABEL: Record<Kind, string> = { expense: "Saída", income: "Entrada", transfer: "Investimento" };
 const signed = (t: Pick<Tx, "kind" | "amount_cents">) =>
   `${t.kind === "income" ? "+" : t.kind === "expense" ? "−" : ""}${brl(t.amount_cents)}`;
@@ -26,7 +26,14 @@ type Guarda = MutableRefObject<{ mudou: boolean; enviando: boolean }>;
 
 export function App() {
   const [auth, setAuth] = useState<boolean | null>(null);
-  useEffect(() => { api<{ authenticated: boolean }>("/me").then((r) => setAuth(r.authenticated), () => setAuth(false)); }, []);
+  const [error, setError] = useState("");
+  // Só o servidor diz que a sessão acabou; sem resposta dele, não peça a senha.
+  const check = useCallback(() => {
+    setError("");
+    api<{ authenticated: boolean }>("/me").then((r) => setAuth(r.authenticated), (err) => setError((err as Error).message || "Algo deu errado"));
+  }, []);
+  useEffect(check, [check]);
+  if (error) return <div className="center"><p className="error" role="alert">{error}</p><button className="secondary retry" onClick={check}>Tentar de novo</button></div>;
   if (auth === null) return <div className="center muted">Carregando…</div>;
   if (!auth) return <Login onDone={() => setAuth(true)} />;
   return <Main onLogout={() => setAuth(false)} />;
@@ -59,6 +66,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
   const [month, setMonth] = useState(thisMonth);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [txs, setTxs] = useState<Tx[] | null>(null);
+  const [review, setReview] = useState(false); // lista de pendências de todos os meses
   const [meta, setMeta] = useState<Meta | null>(null);
   const [sheet, setSheet] = useState<Sheet>(null);
   const [error, setError] = useState("");
@@ -71,14 +79,14 @@ function Main({ onLogout }: { onLogout: () => void }) {
 
   const load = useCallback(async () => {
     try {
-      const [s, t] = await Promise.all([api<Summary>(`/summary?month=${month}`), api<Tx[]>(`/transactions?month=${month}`)]);
+      const [s, t] = await Promise.all([api<Summary>(`/summary?month=${month}`), api<Tx[]>(review ? "/transactions?review=1" : `/transactions?month=${month}`)]);
       setSummary(s); setTxs(t); setError("");
     } catch (err) {
       // Com a janela aberta, sair agora apagaria o que está sendo digitado: ela mesma pede a senha.
       if (err instanceof Unauthorized && aberta.current) expirou.current = true;
       else if (err instanceof Unauthorized) onLogout(); else setError((err as Error).message);
     }
-  }, [month, onLogout]);
+  }, [month, review, onLogout]);
 
   useEffect(() => { load(); }, [load]);
   const loadMeta = useCallback(() => {
@@ -113,25 +121,28 @@ function Main({ onLogout }: { onLogout: () => void }) {
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [load]);
 
+  const goReview = (on: boolean) => { if (on !== review) { setTxs(null); setReview(on); } };
+  const goMonth = (m: string) => { goReview(false); setMonth(m); };
+
   return (
     <div className="app">
       <header>
-        <button className="icon" aria-label="Mês anterior" onClick={() => setMonth(shiftMonth(month, -1))}>‹</button>
-        <h1>{monthLabel(month)}</h1>
-        <button className="icon" aria-label="Próximo mês" disabled={month >= thisMonth()} onClick={() => setMonth(shiftMonth(month, 1))}>›</button>
+        <button className="icon" aria-label="Mês anterior" onClick={() => goMonth(shiftMonth(month, -1))}>‹</button>
+        <h1>{review && tab === "lancamentos" ? "Para revisar" : monthLabel(month)}</h1>
+        <button className="icon" aria-label="Próximo mês" disabled={month >= thisMonth()} onClick={() => goMonth(shiftMonth(month, 1))}>›</button>
       </header>
 
       <main>
-        {error && <p className="error" role="alert">{error}</p>}
-        {tab === "resumo" && (summary ? <Resumo s={summary} onReview={() => setTab("lancamentos")} /> : <p className="muted">Carregando…</p>)}
-        {tab === "lancamentos" && (txs ? <Lancamentos txs={txs} onOpen={(tx) => open({ mode: "edit", tx })} /> : <p className="muted">Carregando…</p>)}
+        {error && <div className="copy"><p className="error" role="alert">{error}</p><button onClick={load}>Tentar de novo</button></div>}
+        {tab === "resumo" && (summary ? <Resumo s={summary} onReview={() => { goReview(true); setTab("lancamentos"); }} /> : <p className="muted">Carregando…</p>)}
+        {tab === "lancamentos" && (txs ? <Lancamentos txs={txs} allMonths={review} onMonth={() => goReview(false)} monthName={monthLabel(month)} onOpen={(tx) => open({ mode: "edit", tx })} /> : <p className="muted">Carregando…</p>)}
         {tab === "automacao" && <Automacao token={meta?.ingestToken ?? ""} tokenError={metaError} onRetry={loadMeta} onPaste={() => open({ mode: "paste" })} onLogout={async () => { await api("/logout", { method: "POST" }); onLogout(); }} />}
       </main>
 
       <button className="fab" aria-label="Novo lançamento" onClick={() => open({ mode: "new" })}>+</button>
       <nav>
         {([["resumo", "Resumo"], ["lancamentos", "Lançamentos"], ["automacao", "Automação"]] as [Tab, string][]).map(([id, label]) => (
-          <button key={id} className={tab === id ? "active" : ""} aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)}>{label}</button>
+          <button key={id} className={tab === id ? "active" : ""} aria-current={tab === id ? "page" : undefined} onClick={() => { goReview(false); setTab(id); }}>{label}</button>
         ))}
       </nav>
 
@@ -139,7 +150,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
         <div className="backdrop" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
           <div className="sheet" role="dialog" aria-modal="true">
             {sheet.mode === "paste"
-              ? <PasteForm guarda={guarda} onClose={close} onSaved={() => { setSheet(null); load(); }} />
+              ? <PasteForm guarda={guarda} onClose={close} onSaved={load} />
               : !meta
               ? <MetaWait error={metaError} onRetry={loadMeta} onClose={close} />
               : <TxForm guarda={guarda} meta={meta} tx={sheet.mode === "edit" ? sheet.tx : null} onClose={close} onSaved={() => { setSheet(null); load(); }} />}
@@ -233,25 +244,28 @@ function Resumo({ s, onReview }: { s: Summary; onReview: () => void }) {
   );
 }
 
-function Lancamentos({ txs, onOpen }: { txs: Tx[]; onOpen: (t: Tx) => void }) {
-  const [onlyReview, setOnlyReview] = useState(false);
+interface LancamentosProps { txs: Tx[]; allMonths: boolean; monthName: string; onMonth: () => void; onOpen: (t: Tx) => void }
+function Lancamentos({ txs, allMonths, monthName, onMonth, onOpen }: LancamentosProps) {
+  const [checked, setOnlyReview] = useState(false);
+  const onlyReview = checked || allMonths;
   const reviewCount = txs.filter((t) => t.needs_review).length;
   const groups = useMemo(() => {
     const map = new Map<string, Tx[]>();
     for (const t of txs) {
       if (onlyReview && !t.needs_review) continue;
-      const k = dayLabel(t.occurred_at);
+      const k = dayLabel(t.occurred_at, allMonths);
       map.set(k, [...(map.get(k) ?? []), t]);
     }
     return [...map];
-  }, [txs, onlyReview]);
+  }, [txs, onlyReview, allMonths]);
 
   return (
     <>
-      {reviewCount > 0 && (
+      {allMonths && <div className="copy"><p className="muted">{reviewCount ? `${reviewCount} para revisar, de todos os meses.` : "Tudo revisado."}</p><button onClick={onMonth}>Ver {monthName}</button></div>}
+      {!allMonths && reviewCount > 0 && (
         <label className="check"><input type="checkbox" checked={onlyReview} onChange={(e) => setOnlyReview(e.target.checked)} /> Só os que precisam de revisão ({reviewCount})</label>
       )}
-      {groups.length === 0 && <p className="muted">Nenhum lançamento neste mês. Toque em + para adicionar ou configure a aba Automação.</p>}
+      {!allMonths && groups.length === 0 && <p className="muted">Nenhum lançamento neste mês. Toque em + para adicionar ou configure a aba Automação.</p>}
       {groups.map(([day, items]) => (
         <section className="card list" key={day}>
           <h2>{day}</h2>
@@ -377,19 +391,37 @@ function TxForm({ guarda, meta, tx, onClose, onSaved }: { guarda: Guarda; meta: 
   );
 }
 
+function ingestedLabel({ created, duplicates, review = 0 }: Ingested): string {
+  const parts = [created ? `${created} ${created === 1 ? "lançamento registrado" : "lançamentos registrados"}` : "Nenhum lançamento novo"];
+  if (duplicates) parts.push(`${duplicates} já ${duplicates === 1 ? "existia" : "existiam"}`);
+  if (review) parts.push(`${review} para revisar`);
+  return `${parts.join(", ")}.`;
+}
+
 function PasteForm({ guarda, onClose, onSaved }: { guarda: Guarda; onClose: () => void; onSaved: () => void }) {
   const [text, setText] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [expired, setExpired] = useState(false);
-  guarda.current = { mudou: !!text.trim(), enviando: busy };
+  const [result, setResult] = useState<Ingested | null>(null);
+  guarda.current = { mudou: !!text.trim() && !result, enviando: busy };
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
     setBusy(true); setError("");
-    try { await api("/ingest", { method: "POST", body: { text } }); onSaved(); }
+    try { setResult(await api<Ingested>("/ingest", { method: "POST", body: { text } })); setBusy(false); onSaved(); }
     catch (err) { if (err instanceof Unauthorized) setExpired(true); else setError((err as Error).message); setBusy(false); }
   };
+  if (result) return (
+    <>
+      <div className="sheet-head"><h2>Colar notificação</h2><button type="button" className="icon" aria-label="Fechar" onClick={onClose}>✕</button></div>
+      <div role="status">
+        <p>{ingestedLabel(result)}</p>
+        {result.created > 0 && <p className="raw">{result.message.split("\n").map((l, i) => <span className="label" key={i}>{l}</span>)}</p>}
+      </div>
+      <div className="actions"><button className="primary" autoFocus onClick={onClose}>Pronto</button></div>
+    </>
+  );
   return (
     <form onSubmit={submit}>
       <div className="sheet-head"><h2>Colar notificação</h2><button type="button" className="icon" aria-label="Fechar" disabled={busy} onClick={onClose}>✕</button></div>
