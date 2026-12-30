@@ -147,20 +147,18 @@ function passo(valor, min, max, aoMudar) {
 /* ───────────── configuração e início ───────────── */
 
 async function carregarConfig() {
-  E.cfg = await api(BALCAO ? '/api/config' : '/api/config?modo=totem');
-  document.title = `${E.cfg.loja} — ${BALCAO ? 'Revelação' : 'Totem'}`;
+  // só vira E.cfg no fim: duas cargas ao mesmo tempo (abrir e já tocar em começar) não se misturam
+  const cfg = await api(BALCAO ? '/api/config' : '/api/config?modo=totem');
+  document.title = `${cfg.loja} — ${BALCAO ? 'Revelação' : 'Totem'}`;
+  $('#chamada').textContent = cfg.chamada;
+  for (const img of $$('.inicio-logo, .topo-logo')) img.alt = cfg.loja;
   await carregarLetras();
-  if (BALCAO) {
-    $('#cancelar').textContent = 'Novo pedido';
-    $('#dica-pedido').textContent = 'Clique em uma foto para ajustar o enquadramento, o tamanho ou a escrita. Role o mouse sobre a foto para dar zoom.';
-  }
-  $('#chamada').textContent = E.cfg.chamada;
-  for (const img of $$('.inicio-logo, .topo-logo')) img.alt = E.cfg.loja;
   // ímã, bolinha de Natal…: cada modelo vira um "tamanho" cuja moldura é uma janela do gabarito
-  const modelos = (E.cfg.modelos || []).map(formatoDoModelo);
-  E.cfg.formatos = [...E.cfg.formatos, ...modelos];
+  const modelos = (cfg.modelos || []).map(formatoDoModelo);
+  cfg.formatos = [...cfg.formatos, ...modelos];
   // as máscaras das fotos de documento já ficam carregadas para a prévia da folha nos cartões
   await Promise.all(modelos.filter((f) => f.modelo.repetir).map(async (f) => (f.mascara = await carregarImagem(`/modelos/${f.modelo.arquivo}`).catch(() => null))));
+  E.cfg = cfg;
   E.formato = E.cfg.formatos[0].id;
   $('#rotulo-tamanhos').textContent = modelos.length ? 'Tamanho ou produto de todas' : 'Tamanho de todas';
   $('#bloco-pendrive').hidden = !E.cfg.pendrive;
@@ -168,8 +166,36 @@ async function carregarConfig() {
   $('#bloco-tamanhos').hidden = E.cfg.formatos.length < 2;
 }
 
-async function comecar() {
+const LARGURAS_CHIPS = 'revelacao-chips'; // larguras dos botões de tamanho da última vez, para reservar o lugar
+
+/** Mostra a mesa vazia do balcão antes de qualquer resposta do servidor. */
+function mostrarMesa() {
+  $('#cancelar').textContent = 'Novo pedido';
+  $('#dica-pedido').textContent = 'Clique em uma foto para ajustar o enquadramento, o tamanho ou a escrita. Role o mouse sobre a foto para dar zoom.';
+  if (!E.cfg) {
+    let larguras = [82, 81, 83, 79, 80, 74, 108, 155, 155, 109, 184, 157, 157];
+    try {
+      larguras = JSON.parse(localStorage.getItem(LARGURAS_CHIPS)) || larguras;
+    } catch {}
+    $('#chips-tamanho').replaceChildren(...larguras.map((l) => el('span', { class: 'af-chip osso', 'aria-hidden': 'true', style: `width:${Number(l)}px` })));
+  }
+  $('#pedido-vazio').hidden = false;
+  $('#resumo-linha').textContent = '0 fotos · 0 cópias';
+  $('#revelar').disabled = true;
+  irPara('pedido');
+}
+
+/** Começa um pedido. O botão que abre as fotos mostra "Abrindo…" até o programa responder. */
+function comecar() {
   if (E.sessao || E.ocupado) return;
+  if (BALCAO) mostrarMesa();
+  const botoes = BALCAO ? $$('[data-abre^="abrir-"]') : [$('#comecar')];
+  const pronto = abrirPedido();
+  for (const b of botoes) ocupar(b, b.classList.contains('af-btn-primary') ? 'Abrindo…' : '', () => pronto);
+  return pronto;
+}
+
+async function abrirPedido() {
   E.ocupado = true;
   try {
     await carregarConfig();
@@ -184,7 +210,9 @@ async function comecar() {
     atualizarGaleria();
     if (BALCAO) {
       montarPedido();
-      irPara('pedido');
+      try {
+        localStorage.setItem(LARGURAS_CHIPS, JSON.stringify($$('#chips-tamanho .af-chip').map((c) => Math.ceil(c.getBoundingClientRect().width))));
+      } catch {}
     } else {
       montarEnvio();
       irPara('fotos');
@@ -270,7 +298,7 @@ async function consultarSessao(minha) {
       E.fotos.push(foto);
       E.aCaminho.delete(foto.id);
       adicionarMini(foto);
-      if (E.tela === 'pedido') $('#grade-cartoes').append(cartao(foto));
+      if (E.tela === 'pedido') encaixar('#grade-cartoes', cartao(foto));
     }
     if (E.sessao !== minha) return;
     const respondeu = s.continuou && s.continuou !== minha.continuou; // "Continuar" no celular
@@ -296,6 +324,25 @@ function quantasFaltam() {
   return lendo + E.aCaminho.size + prontas + chegando;
 }
 
+/** Um quadro vazio, do tamanho certo, para cada foto que ainda está chegando. */
+function reservarQuadros() {
+  const faltam = Math.min(quantasFaltam(), Math.max(0, E.cfg.maxFotos - E.fotos.length));
+  for (const [grade, criar] of [
+    ['#grade-minis', () => el('div', { class: 'mini osso', 'aria-hidden': 'true' })],
+    ['#grade-cartoes', () => el('div', { class: 'cartao osso', 'aria-hidden': 'true' }, el('div', { class: 'cartao-foto' }), el('div', { class: 'cartao-acoes' }))],
+  ]) {
+    const ossos = $$('.osso', $(grade));
+    for (const sobra of ossos.slice(faltam)) sobra.remove();
+    for (let i = ossos.length; i < faltam; i++) $(grade).append(criar());
+  }
+}
+/** Põe a foto no lugar do primeiro quadro reservado. */
+function encaixar(grade, bloco) {
+  const osso = $('.osso', $(grade));
+  if (osso) osso.replaceWith(bloco);
+  else $(grade).append(bloco);
+}
+
 function adicionarMini(foto) {
   const tile = el(
     'div',
@@ -303,7 +350,7 @@ function adicionarMini(foto) {
     el('img', { src: urlMini(foto), alt: foto.nome, draggable: 'false' }),
     botao('', { iconeNome: 'fechar', classe: 'mini-x', 'aria-label': `Remover ${foto.nome}`, onclick: () => removerFoto(foto) }),
   );
-  $('#grade-minis').append(tile);
+  encaixar('#grade-minis', tile);
 }
 
 /** A pessoa já mexeu nesta foto? (enquadramento, giro, papel ou escrita) */
@@ -336,7 +383,7 @@ async function tirarFoto(foto) {
   const minha = E.sessao;
   if (!minha || foto.removendo) return;
   const bloco = document.activeElement?.closest('.mini, .cartao'); // para devolver o foco à foto vizinha
-  const vizinha = bloco && (bloco.nextElementSibling || bloco.previousElementSibling);
+  const vizinha = bloco && [bloco.nextElementSibling, bloco.previousElementSibling].find((x) => x && !x.classList.contains('osso'));
   foto.removendo = true;
   cobrirFoto(foto);
   try {
@@ -365,7 +412,8 @@ function atualizarGaleria(s) {
   if (s) ultimaSessao = s;
   const n = E.fotos.length;
   $('#conta-fotos').textContent = n ? String(n) : '';
-  $('#galeria-vazia').hidden = n > 0;
+  const faltam = quantasFaltam();
+  $('#galeria-vazia').hidden = n > 0 || faltam > 0;
   $('#continuar').disabled = n === 0;
   const cheio = n >= E.cfg.maxFotos;
   $('#info-fotos').textContent = cheio
@@ -388,7 +436,6 @@ function atualizarGaleria(s) {
   st.classList.toggle('vivo', vivo);
   st.classList.toggle('ok', !vivo && ultimaSessao.conectado);
   // na montagem do pedido o andamento aparece na barra de baixo
-  const faltam = quantasFaltam();
   $('#status-pedido').textContent = E.lendoLocal
     ? `Abrindo fotos… ${E.lendoLocal.feitas} de ${E.lendoLocal.total}`
     : faltam
@@ -396,7 +443,8 @@ function atualizarGaleria(s) {
         ? 'Preparando as últimas fotos…'
         : `Recebendo ${plural(faltam, 'foto', 'fotos')}…`
       : '';
-  $('#pedido-vazio').hidden = !BALCAO || n > 0 || !!E.lendoLocal;
+  $('#pedido-vazio').hidden = !BALCAO || n > 0 || faltam > 0;
+  reservarQuadros();
   if (aoReceber) aoReceber();
 }
 
@@ -503,6 +551,7 @@ function montarPedido() {
     montarPedido();
   });
   $('#grade-cartoes').replaceChildren(...E.fotos.map(cartao));
+  reservarQuadros();
   atualizarResumo();
 }
 
@@ -545,7 +594,7 @@ function atualizarResumo() {
   $('#resumo-total').textContent = comPreco ? brl(total) : '';
   $('#resumo-total').hidden = !comPreco;
   $('#revelar').disabled = !E.fotos.length;
-  $('#pedido-vazio').hidden = !BALCAO || E.fotos.length > 0 || !!E.lendoLocal;
+  $('#pedido-vazio').hidden = !BALCAO || E.fotos.length > 0 || quantasFaltam() > 0;
 }
 
 /* — editor de enquadramento — */
@@ -1268,7 +1317,6 @@ window.addEventListener('dragstart', (e) => e.preventDefault());
 
 if (BALCAO) comecar();
 else {
-  carregarConfig()
-    .then(() => irPara('inicio'))
-    .catch(() => aviso('O totem não respondeu', 'Confira se o servidor está aberto e toque para tentar de novo.', [['Tentar de novo', () => location.reload()]]));
+  irPara('inicio');
+  carregarConfig().catch(() => aviso('O totem não respondeu', 'Confira se o servidor está aberto e toque para tentar de novo.', [['Tentar de novo', () => location.reload()]]));
 }

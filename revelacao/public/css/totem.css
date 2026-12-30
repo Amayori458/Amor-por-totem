@@ -121,6 +121,11 @@ img { -webkit-user-drag: none; }
 .dica { padding: .2rem 2rem .8rem; color: var(--ink-muted); font-size: 1.05rem; }
 .grade-cartoes { grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 1.4rem; }
 .cartao { background: var(--surface-raised); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); padding: .8rem; display: flex; flex-direction: column; gap: .8rem; min-width: 0; }
+/* lugar reservado para o que ainda está carregando: mesmo tamanho do conteúdo final */
+.osso { background: var(--line); border-color: transparent; box-shadow: none; animation: none; }
+.cartao.osso { background: var(--surface-raised); border-color: var(--line); }
+.cartao.osso .cartao-foto { background: var(--line); cursor: default; }
+.cartao.osso .cartao-acoes { height: 3.4rem; }
 .cartao-foto { position: relative; aspect-ratio: 1; border: 0; border-radius: var(--radius-md); background: var(--turquesa-soft); cursor: pointer; font: inherit; }
 .cartao-canvas { position: absolute; inset: .8rem; width: calc(100% - 1.6rem); height: calc(100% - 1.6rem); object-fit: contain; filter: drop-shadow(0 2px 6px #1d2b2a40); }
 .cartao-tamanho { position: absolute; top: .5rem; left: .5rem; font-size: .8rem; background: var(--surface-raised); color: var(--ink); }
