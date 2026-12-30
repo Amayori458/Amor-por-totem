@@ -496,7 +496,8 @@ function PasteForm({ guarda, onClose, onSaved }: { guarda: Guarda; onClose: () =
   );
 }
 
-function Copy({ value, label }: { value: string; label: string }) {
+function Copy({ value, label, secret = false }: { value: string; label: string; secret?: boolean }) {
+  const [shown, setShown] = useState(!secret);
   const [done, setDone] = useState(false);
   const [failed, setFailed] = useState(false);
   const copy = async () => {
@@ -506,9 +507,12 @@ function Copy({ value, label }: { value: string; label: string }) {
   return (
     <div className="copy">
       <span className="label">{label}</span>
-      <code>{value}</code>
-      <button onClick={copy}>{done ? "Copiado ✓" : "Copiar"}</button>
-      {failed && <p className="error" role="alert">Não consegui copiar. Selecione o texto e copie à mão.</p>}
+      <code>{shown ? value : <span aria-label="escondida">••••••••••••</span>}</code>
+      <span>
+        {secret && <button aria-expanded={shown} onClick={() => setShown(!shown)}>{shown ? "Esconder" : "Mostrar"}</button>}
+        <button onClick={copy}>{done ? "Copiado ✓" : "Copiar"}</button>
+      </span>
+      {failed && <p className="error" role="alert">Não consegui copiar. {shown ? "Selecione" : "Toque em Mostrar, selecione"} o texto e copie à mão.</p>}
     </div>
   );
 }
@@ -527,40 +531,48 @@ function Automacao({ token, tokenError, onRetry, onPaste, onLogout }: { token: s
         <h2>Como os lançamentos chegam sozinhos</h2>
         <p>O iPhone não deixa nenhum app ler as notificações de outro. O caminho é o app <b>Atalhos</b>, da Apple, enviar cada movimentação para este endereço:</p>
         <Copy label="Endereço (URL)" value={url} />
-        {token ? <Copy label="Token (cabeçalho Authorization)" value={`Bearer ${token}`} />
+        {token ? <Copy secret label="Token (cabeçalho Authorization)" value={`Bearer ${token}`} />
           : tokenError ? <><p className="error" role="alert">Não consegui carregar a chave de acesso. {tokenError}</p><button className="secondary" onClick={onRetry}>Tentar de novo</button></>
           : <p className="muted" role="status">Carregando a chave de acesso…</p>}
       </section>
 
       <section className="card">
-        <h2>1 · Compras com Apple Pay — 100% automático</h2>
-        <ol>
-          <li>Atalhos → <b>Automação</b> → <b>+</b> → <b>Transação</b>.</li>
-          <li>Marque seus cartões (Nubank, Mercado Pago, XP) e escolha <b>Executar imediatamente</b>.</li>
-          <li>Adicione a ação <b>Obter conteúdo do URL</b>: cole o endereço acima, método <b>POST</b>.</li>
-          <li>Em Cabeçalhos, crie <code>Authorization</code> com o token acima.</li>
-          <li>Corpo da requisição <b>JSON</b> com três campos de texto, usando as variáveis da “Entrada do atalho”: <code>merchant</code> = Estabelecimento, <code>amount</code> = Valor, <code>card</code> = Cartão ou Passe.</li>
-        </ol>
+        <details open>
+          <summary><h2>1 · Compras com Apple Pay — 100% automático</h2></summary>
+          <ol>
+            <li>Atalhos → <b>Automação</b> → <b>+</b> → <b>Transação</b>.</li>
+            <li>Marque seus cartões (Nubank, Mercado Pago, XP) e escolha <b>Executar imediatamente</b>.</li>
+            <li>Adicione a ação <b>Obter conteúdo do URL</b>: cole o endereço acima, método <b>POST</b>.</li>
+            <li>Em Cabeçalhos, crie <code>Authorization</code> com o token acima.</li>
+            <li>Corpo da requisição <b>JSON</b> com três campos de texto, usando as variáveis da “Entrada do atalho”: <code>merchant</code> = Estabelecimento, <code>amount</code> = Valor, <code>card</code> = Cartão ou Passe.</li>
+          </ol>
+        </details>
       </section>
 
       <section className="card">
-        <h2>2 · Pix e avisos por SMS ou e-mail — automático</h2>
-        <ol>
-          <li>Atalhos → Automação → <b>+</b> → <b>Mensagem</b> (ou <b>E-mail</b>).</li>
-          <li>Filtre por “A mensagem contém” <code>R$</code> (ou pelo remetente do banco) e escolha <b>Executar imediatamente</b>.</li>
-          <li>Mesma ação <b>Obter conteúdo do URL</b>, com corpo JSON: <code>text</code> = conteúdo da mensagem e, se quiser, <code>app</code> = nome do banco.</li>
-        </ol>
+        <details>
+          <summary><h2>2 · Pix e avisos por SMS ou e-mail — automático</h2></summary>
+          <ol>
+            <li>Atalhos → Automação → <b>+</b> → <b>Mensagem</b> (ou <b>E-mail</b>).</li>
+            <li>Filtre por “A mensagem contém” <code>R$</code> (ou pelo remetente do banco) e escolha <b>Executar imediatamente</b>.</li>
+            <li>Mesma ação <b>Obter conteúdo do URL</b>, com corpo JSON: <code>text</code> = conteúdo da mensagem e, se quiser, <code>app</code> = nome do banco.</li>
+          </ol>
+        </details>
       </section>
 
       <section className="card">
-        <h2>3 · Notificações push (Pix no Nubank etc.) — um toque</h2>
-        <p>Crie um atalho “Registrar notificações” com as ações <b>Fazer captura de tela</b> → <b>Extrair texto da imagem</b> → <b>Obter conteúdo do URL</b> (corpo JSON com <code>text</code> = texto extraído). Ative em Ajustes → Acessibilidade → Toque → <b>Tocar atrás</b>. Com a central de notificações aberta, dois toques atrás do iPhone registram tudo o que estiver na tela; repetidos são ignorados.</p>
+        <details>
+          <summary><h2>3 · Notificações push (Pix no Nubank etc.) — um toque</h2></summary>
+          <p>Crie um atalho “Registrar notificações” com as ações <b>Fazer captura de tela</b> → <b>Extrair texto da imagem</b> → <b>Obter conteúdo do URL</b> (corpo JSON com <code>text</code> = texto extraído). Ative em Ajustes → Acessibilidade → Toque → <b>Tocar atrás</b>. Com a central de notificações aberta, dois toques atrás do iPhone registram tudo o que estiver na tela; repetidos são ignorados.</p>
+        </details>
         <button className="secondary" onClick={onPaste}>Colar texto de uma notificação agora</button>
       </section>
 
       <section className="card">
-        <h2>Instalar como app</h2>
-        <p>No Safari: botão <b>Compartilhar</b> → <b>Adicionar à Tela de Início</b>.</p>
+        <details>
+          <summary><h2>Instalar como app</h2></summary>
+          <p>No Safari: botão <b>Compartilhar</b> → <b>Adicionar à Tela de Início</b>.</p>
+        </details>
         <button className="secondary" disabled={leaving} aria-busy={leaving} onClick={leave}>{leaving ? "Saindo…" : "Sair"}</button>
         {leaveError && <p className="error" role="alert">{leaveError}</p>}
       </section>
