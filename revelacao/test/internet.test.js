@@ -80,11 +80,21 @@ test('pela internet só existe a página do celular', { skip: pular }, async () 
   assert.equal((await req(internet, '/enviar')).status, 200);
   assert.equal((await req(internet, '/js/enviar.js')).status, 200);
   assert.equal((await req(internet, '/img/logo.png')).status, 200);
-  assert.equal((await req(internet, `/api/sessoes/${s.id}/info`)).status, 200);
+  const info = await req(internet, `/api/sessoes/${s.id}/info`);
+  assert.equal(info.status, 200);
+  assert.equal(info.dados.diasGuardar, 7); // a página diz ao cliente por quanto tempo as cópias ficam guardadas
   const envio = await req(internet, `/api/sessoes/${s.id}/fotos?nome=a.jpg&w=100&h=80`, { metodo: 'POST', bruto: JPG });
   assert.equal(envio.status, 201);
   assert.equal((await req(internet, `/api/sessoes/${s.id}/fotos/${envio.dados.id}/mini`, { metodo: 'POST', bruto: JPG })).status, 200);
   assert.equal((await req(local, `/api/sessoes/${s.id}`)).dados.fotos.length, 1);
+
+  // o totem pergunta "ainda está aí?", o celular vê e responde
+  assert.equal(info.dados.apagaEm, 0);
+  assert.equal((await req(local, `/api/sessoes/${s.id}/aviso`, { metodo: 'POST', corpo: { segundos: 45 } })).status, 200);
+  assert.equal((await req(internet, `/api/sessoes/${s.id}/info`)).dados.apagaEm, 45);
+  assert.equal((await req(internet, `/api/sessoes/${s.id}/continuar`, { metodo: 'POST' })).status, 200);
+  assert.equal((await req(internet, `/api/sessoes/${s.id}/info`)).dados.apagaEm, 0);
+  assert.ok((await req(local, `/api/sessoes/${s.id}`)).dados.continuou > 0);
 
   // todo o resto não existe por ali, mesmo a conexão vindo de 127.0.0.1
   const { token } = (await req(local, '/api/admin/entrar', { metodo: 'POST', corpo: { pin: '1234' } })).dados;
@@ -99,7 +109,9 @@ test('pela internet só existe a página do celular', { skip: pular }, async () 
     ['DELETE', `/api/sessoes/${s.id}`],
     ['GET', `/api/sessoes/${s.id}/fotos/${envio.dados.id}`],
     ['DELETE', `/api/sessoes/${s.id}/fotos/${envio.dados.id}`],
+    ['POST', `/api/sessoes/${s.id}/aviso`],
     ['POST', '/api/pedidos'],
+    ['GET', '/api/pedidos/2026-01-01_0001/andamento'],
     ['POST', '/api/admin/entrar'],
     ['GET', '/api/admin/config'],
     ['GET', '/api/admin/pedidos'],

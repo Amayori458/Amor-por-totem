@@ -65,14 +65,10 @@
         <span class="rotulo">Cliente</span>
         <input type="text" id="cliente" maxlength="60" placeholder="Nome do cliente (opcional)" autocomplete="off" spellcheck="false">
       </label>
-      <label class="af-btn" title="Abrir fotos do computador">
-        <span data-icone="mais"></span><span>Abrir fotos</span>
-        <input type="file" id="abrir-fotos" accept="image/*,.heic,.heif" multiple hidden>
-      </label>
-      <label class="af-btn" title="Abrir todas as fotos de uma pasta (pendrive, cartão…)">
-        <span data-icone="pasta"></span><span>Abrir pasta</span>
-        <input type="file" id="abrir-pasta" webkitdirectory multiple hidden>
-      </label>
+      <button class="af-btn" type="button" data-abre="abrir-fotos" title="Abrir fotos do computador"><span data-icone="mais"></span><span>Abrir fotos</span></button>
+      <input type="file" id="abrir-fotos" accept="image/*,.heic,.heif" multiple hidden>
+      <button class="af-btn" type="button" data-abre="abrir-pasta" title="Abrir todas as fotos de uma pasta (pendrive, cartão…)"><span data-icone="pasta"></span><span>Abrir pasta</span></button>
+      <input type="file" id="abrir-pasta" webkitdirectory multiple hidden>
       <a class="af-btn" href="/admin" target="_blank" rel="opener" title="Pedidos, preços, impressora (abre em outra janela)">Painel</a>
     </div>
     <button class="af-btn" id="cancelar" type="button">Recomeçar</button>
@@ -96,10 +92,8 @@
         <div class="qr qr-pequeno" id="qr-wifi" role="img" aria-label="QR Code do Wi-Fi da loja"></div>
         <p><strong>O código não abriu?</strong> Conecte primeiro no Wi-Fi <strong id="wifi-nome"></strong> lendo este código menor, depois leia o maior.</p>
       </div>
-      <label class="af-btn envio-pendrive" id="bloco-pendrive">
-        <span data-icone="usb"></span><span>Usar pendrive ou cartão</span>
-        <input type="file" id="arquivo" accept="image/jpeg,image/png,image/webp" multiple hidden>
-      </label>
+      <button class="af-btn envio-pendrive" type="button" id="bloco-pendrive" data-abre="arquivo"><span data-icone="usb"></span><span>Usar pendrive ou cartão</span></button>
+      <input type="file" id="arquivo" accept="image/jpeg,image/png,image/webp" multiple hidden>
     </aside>
     <div class="galeria">
       <div class="galeria-topo">
@@ -122,7 +116,7 @@
   <section class="tela pedido" data-tela="pedido">
     <div class="ferramentas">
       <div class="ferramenta" id="bloco-tamanhos">
-        <span class="rotulo" id="rotulo-tamanhos">Tamanho de todas</span>
+        <span class="rotulo" id="rotulo-tamanhos">Tamanho ou produto de todas</span>
         <div class="chips" id="chips-tamanho"></div>
       </div>
       <label class="ferramenta chave" id="bloco-borda">
@@ -138,12 +132,12 @@
       <span data-icone="moldura"></span>
       <h2 class="t-title">Arraste as fotos para cá</h2>
       <p class="t-lead">Pode ser uma pasta inteira, do computador, pendrive ou cartão de memória.</p>
-      <label class="af-btn af-btn-primary btn-lg" for="abrir-fotos"><span data-icone="mais"></span><span>Abrir fotos</span></label>
+      <button class="af-btn af-btn-primary btn-lg" type="button" data-abre="abrir-fotos"><span data-icone="mais"></span><span>Abrir fotos</span></button>
     </div>
     <footer class="barra">
       <div class="barra-resumo">
         <span class="barra-rotulo" id="resumo-linha"></span>
-        <span class="status vivo" id="status-pedido"></span>
+        <span class="status vivo" id="status-pedido" role="status"></span>
         <span class="barra-total" id="resumo-total"></span>
       </div>
       <button class="af-btn af-btn-primary btn-lg" id="revelar" type="button"><span>Revelar fotos</span><span data-icone="seta"></span></button>
@@ -155,8 +149,9 @@
     <div class="centro-caixa">
       <div class="pilha" aria-hidden="true"><i></i><i></i><i></i></div>
       <h2 class="t-title" id="imp-titulo">Preparando suas fotos</h2>
-      <p class="t-lead" id="imp-texto">Só um instante.</p>
-      <div class="progresso" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="imp-barra"><i></i></div>
+      <p class="t-lead" id="imp-texto" role="status">Só um instante.</p>
+      <div class="progresso" role="progressbar" aria-label="Andamento do pedido" aria-valuemin="0" aria-valuemax="100" id="imp-barra"><i></i></div>
+      <button class="af-btn" type="button" id="imp-cancelar">Cancelar</button>
     </div>
   </section>
 
@@ -166,6 +161,7 @@
       <p class="selo-pedido">Pedido nº <strong id="pronto-numero">0000</strong></p>
       <h2 class="t-display">Feito com <span class="coracao">♥</span></h2>
       <p class="t-lead" id="pronto-texto"></p>
+      <p class="editor-alerta" id="pronto-aviso" role="alert" hidden></p>
       <p class="pronto-balcao" id="pronto-balcao" hidden></p>
       <button class="af-btn af-btn-primary btn-lg" id="novo" type="button">Fazer novo pedido</button>
       <p class="pequeno" id="pronto-volta"></p>

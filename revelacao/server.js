@@ -271,6 +271,50 @@ function limparEndereco(v) {
   }
 }
 
+/**
+ * Confere o que o Painel mandou salvar. Diferente de limparConfig (que conserta o arquivo do disco
+ * para o programa sempre abrir), aqui valor vazio ou fora do limite é recusado, nunca trocado calado.
+ */
+function conferirConfig(e) {
+  const vazio = (v) => typeof v !== 'string' || !v.trim();
+  const fora = (v, min, max) => typeof v !== 'number' || !Number.isFinite(v) || v < min || v > max;
+  const recusar = (mensagem) => {
+    throw erro(400, `Não salvei: ${mensagem}`);
+  };
+  const preco = (item) => {
+    if (fora(item.preco, 0, 9999)) recusar(`o preço de “${texto(item.nome, 30)}” precisa ser um valor de 0 a 9999, como 2,50.`);
+  };
+  if (e.loja !== undefined && vazio(e.loja)) recusar('escreva o nome da loja.');
+  if (e.chamada !== undefined && vazio(e.chamada)) recusar('escreva a frase da tela inicial.');
+  if (e.formatos !== undefined) {
+    if (!Array.isArray(e.formatos) || !e.formatos.some((f) => f && f.ativo !== false)) recusar('deixe pelo menos um tamanho de foto ativo.');
+    if (e.formatos.length > 12) recusar('o limite é de 12 tamanhos de foto.');
+    for (const f of e.formatos) {
+      if (!f || vazio(f.nome)) recusar('há um tamanho sem nome.');
+      if (fora(f.largura, 20, 620) || fora(f.altura, 20, 620)) recusar(`as medidas de “${texto(f.nome, 20)}” precisam ser de 20 a 620 mm.`);
+      preco(f);
+    }
+  }
+  // produto: o que não veio fica como está; o que veio precisa estar certo
+  for (const m of Array.isArray(e.modelos) ? e.modelos.filter(Boolean) : []) {
+    if (m.nome !== undefined && vazio(m.nome)) recusar('há um produto sem nome.');
+    if (m.preco !== undefined) preco(m);
+  }
+  for (const [campo, nome, min, max] of [
+    ['maxFotos', 'o máximo de fotos por pedido', 1, 500],
+    ['maxCopias', 'o máximo de cópias por foto', 1, 99],
+    ['bordaMm', 'a largura da borda', 0, 20],
+    ['ociosoSeg', 'o tempo sem toque', 30, 900],
+    ['dpi', 'a resolução', 150, 600],
+    ['diasGuardar', 'o prazo para guardar pedidos', 0, 365],
+  ]) {
+    if (e[campo] !== undefined && fora(e[campo], min, max)) recusar(`${nome} precisa ser um número de ${min} a ${max}.`);
+  }
+  if (e.enderecoPublico !== undefined && !(typeof e.enderecoPublico === 'string' && (!e.enderecoPublico.trim() || limparEndereco(e.enderecoPublico)))) {
+    recusar('o endereço fixo do QR Code precisa começar com https://.');
+  }
+}
+
 /** Mescla o que veio (do disco ou do painel) sobre a configuração atual, validando tudo. */
 function limparConfig(entrada, atual) {
   const e = entrada && typeof entrada === 'object' ? entrada : {};
@@ -881,7 +925,7 @@ async function prepararImpressora() {
  * mandar para a impressora, a tela do totem imprime pelo navegador, como reserva.
  */
 
-function rodarScript(arquivo, ambiente = {}, tempoMs = 60000) {
+function rodarScript(arquivo, ambiente = {}, tempoMs = 60000, aoLinha = null) {
   return new Promise((resolve) => {
     const p = spawn('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(RAIZ, arquivo)], {
       env: { ...process.env, ...ambiente },
@@ -889,8 +933,15 @@ function rodarScript(arquivo, ambiente = {}, tempoMs = 60000) {
       windowsHide: true,
     });
     let saida = '';
+    let resto = '';
     const limite = setTimeout(() => p.kill(), tempoMs);
-    p.stdout.on('data', (d) => (saida += d));
+    p.stdout.on('data', (d) => {
+      saida += d;
+      if (!aoLinha) return;
+      const linhas = (resto + d).split('\n');
+      resto = linhas.pop();
+      linhas.forEach(aoLinha);
+    });
     p.on('error', () => {
       clearTimeout(limite);
       resolve('');
@@ -964,8 +1015,18 @@ async function papeisDoDriver() {
   return r.ok && Array.isArray(r.papeis) ? r.papeis : null;
 }
 
+/** Número da folha que o script está mandando agora ({"enviando":3,"total":20}), ou 0 se a linha for outra coisa. */
+function folhaEnviando(linha) {
+  try {
+    const r = JSON.parse(linha);
+    return r && Number.isInteger(r.enviando) ? r.enviando : 0;
+  } catch {
+    return 0;
+  }
+}
+
 /** Imprime uma lista de arquivos [{arquivo, copias}] num tamanho de papel (uma folha por trabalho). */
-async function imprimirDireto(formato, arquivos, titulo = 'Amor por Fotos') {
+async function imprimirDireto(formato, arquivos, titulo = 'Amor por Fotos', aoEnviar = () => {}) {
   if (!NO_WINDOWS) return { ok: false, fase: 'preparo', codigo: 'sem-windows', erro: 'A impressão direta só existe no Windows.' };
   const trabalho = path.join(DADOS, `trabalho-${novoId(6)}.json`);
   await fsp.writeFile(trabalho, JSON.stringify(arquivos));
@@ -976,6 +1037,10 @@ async function imprimirDireto(formato, arquivos, titulo = 'Amor por Fotos') {
       { TOTEM_IMPRESSORA: config.impressora, TOTEM_LARGURA_MM: String(formato.largura), TOTEM_ALTURA_MM: String(formato.altura), TOTEM_TRABALHO: trabalho, TOTEM_TITULO: titulo, TOTEM_SO_PAPEIS: '' },
       // folga larga: a sublimação leva uns 10 s por folha e o driver pode segurar o envio enquanto imprime
       120000 + folhas * 60000,
+      (linha) => {
+        const n = folhaEnviando(linha);
+        if (n) aoEnviar(n);
+      },
     );
     return interpretarResposta(saida);
   } finally {
@@ -983,19 +1048,37 @@ async function imprimirDireto(formato, arquivos, titulo = 'Amor por Fotos') {
   }
 }
 
+/** Itens que foram inteiros (todas as cópias) para a impressora, na ordem em que as folhas saem. */
+function itensEnviados(arquivos, r) {
+  if (r.ok) return arquivos.map((a) => a.n);
+  let folhas = 0;
+  return arquivos.filter((a) => (folhas += a.copias) <= (r.enviadas || 0)).map((a) => a.n);
+}
+
+/**
+ * Pedidos com impressão em andamento: o mesmo pedido nunca é mandado duas vezes ao mesmo tempo.
+ * O valor diz em que folha a impressão está, para a tela mostrar "Folha 3 de 20".
+ * @type {Map<string, {folha:number, total:number}>}
+ */
+const imprimindo = new Map();
+
 /** Manda um pedido (ou só os itens escolhidos), agrupado por tamanho de papel. */
-async function imprimirPedido(pedido, escolhidos = null) {
+async function imprimirPedido(pedido, escolhidos = null, andamento = { folha: 0, total: 0 }) {
   const grupos = new Map();
   const quais = Array.isArray(escolhidos) && escolhidos.length ? new Set(escolhidos.map(Number)) : null;
   for (const item of pedido.itens.filter((i) => i.recebido && (!quais || quais.has(i.n)))) {
     const g = grupos.get(item.formato) || { formato: item.formato, nome: item.formatoNome, largura: item.largura, altura: item.altura, arquivos: [] };
-    g.arquivos.push({ arquivo: path.join(dirPedido(pedido.id), item.arquivo), copias: item.copias });
+    g.arquivos.push({ n: item.n, arquivo: path.join(dirPedido(pedido.id), item.arquivo), copias: item.copias });
     grupos.set(item.formato, g);
   }
   const resultados = [];
   const numero = String(pedido.numero).padStart(4, '0');
+  const folhasDe = (g) => g.arquivos.reduce((s, a) => s + a.copias, 0);
+  andamento.total = [...grupos.values()].reduce((s, g) => s + folhasDe(g), 0);
+  let antes = 0; // folhas dos tamanhos que já foram
   for (const g of grupos.values()) {
-    let r = await imprimirDireto(g, g.arquivos, `Pedido ${numero} ${g.nome}`);
+    const aoEnviar = (n) => (andamento.folha = antes + n);
+    let r = await imprimirDireto(g, g.arquivos, `Pedido ${numero} ${g.nome}`, aoEnviar);
     if (!r.ok && r.codigo === 'impressora-excluida' && r.fase === 'preparo') {
       // nada foi impresso: se houver outra ASK-400 funcionando (o Windows costuma recriá-la como
       // "(Cópia 1)"), passa a usar ela e tenta uma vez — sem risco de repetir folhas
@@ -1007,9 +1090,11 @@ async function imprimirPedido(pedido, escolhidos = null) {
         await definirImpressora(outra).catch(() => {});
         config.impressora = outra;
         await gravarJson(ARQ_CONFIG, config).catch(() => {});
-        r = await imprimirDireto(g, g.arquivos, `Pedido ${numero} ${g.nome}`);
+        r = await imprimirDireto(g, g.arquivos, `Pedido ${numero} ${g.nome}`, aoEnviar);
       }
     }
+    if (r.ok) antes += folhasDe(g);
+    else andamento.total -= folhasDe(g);
     const res = {
       formato: g.formato,
       nome: g.nome,
@@ -1020,7 +1105,8 @@ async function imprimirPedido(pedido, escolhidos = null) {
       papel: r.papel || '',
       impressora: r.impressora || '',
       enviadas: Number.isInteger(r.enviadas) ? r.enviadas : null,
-      total: Number.isInteger(r.total) ? r.total : g.arquivos.reduce((s, a) => s + a.copias, 0),
+      total: Number.isInteger(r.total) ? r.total : folhasDe(g),
+      itens: itensEnviados(g.arquivos, r),
     };
     resultados.push(res);
     registrarImpressao({ pedido: numero, ...(quais ? { itens: [...quais] } : {}), ...res });
@@ -1029,7 +1115,8 @@ async function imprimirPedido(pedido, escolhidos = null) {
     // se algo deu errado depois de começar a imprimir, para aqui: os outros tamanhos ficam para o atendente decidir
     if (!res.ok && res.fase !== 'preparo') break;
   }
-  return { ok: resultados.length === grupos.size && resultados.every((r) => r.ok), grupos: resultados };
+  const naoComecaram = [...grupos.values()].slice(resultados.length).map((g) => g.nome);
+  return { ok: !naoComecaram.length && resultados.every((r) => r.ok), grupos: resultados, naoComecaram };
 }
 
 /* ───────────── Verificação ("está tudo pronto?") ───────────── */
@@ -1343,7 +1430,9 @@ const rotas = [
       urlEnvio: s.balcao ? '' : urlEnvio(id), // muda sozinho quando o túnel conecta ou cai
       viaInternet: !s.balcao && viaInternet(),
       conectado: s.conectado,
-      pendentes: s.enviando + s.fotos.filter((f) => !f.pronta).length,
+      // foto que chegou sem a miniatura e não teve sequência (o celular desistiu) deixa de contar
+      pendentes: s.enviando + s.fotos.filter((f) => !f.pronta && Date.now() - f.chegou < 2 * 60 * 1000).length,
+      continuou: s.continuou || 0, // o cliente tocou em "Continuar" no celular
       fotos: s.fotos.filter((f) => f.pronta).map(({ id: fid, nome, w, h }) => ({ id: fid, nome, w, h })),
     });
   }],
@@ -1355,10 +1444,31 @@ const rotas = [
   ['GET', /^\/api\/sessoes\/([a-f0-9]{24})\/info$/, async (req, res, [id]) => {
     const s = pegarSessao(id);
     s.conectado = true;
-    json(res, 200, { loja: config.loja, maxFotos: config.maxFotos, restantes: Math.max(0, config.maxFotos - s.fotos.length) });
+    json(res, 200, { loja: config.loja, maxFotos: config.maxFotos, restantes: Math.max(0, config.maxFotos - s.fotos.length), diasGuardar: config.diasGuardar, apagaEm: s.apagaEm ? Math.max(0, Math.ceil((s.apagaEm - Date.now()) / 1000)) : 0 });
+  }, PUBLICA],
+  // o totem perguntou "Você ainda está aí?": o celular mostra o mesmo aviso (0 = a pergunta foi respondida)
+  ['POST', /^\/api\/sessoes\/([a-f0-9]{24})\/aviso$/, async (req, res, [id]) => {
+    exigirLocal(req);
+    const s = pegarSessao(id);
+    const segundos = inteiro((await lerJsonCorpo(req)).segundos, 0, 600, 0);
+    s.apagaEm = segundos ? Date.now() + segundos * 1000 : 0;
+    json(res, 200, { ok: true });
+  }],
+  ['POST', /^\/api\/sessoes\/([a-f0-9]{24})\/continuar$/, async (req, res, [id]) => {
+    const s = pegarSessao(id);
+    s.apagaEm = 0;
+    s.continuou = Date.now();
+    json(res, 200, { ok: true });
   }, PUBLICA],
   ['POST', /^\/api\/sessoes\/([a-f0-9]{24})\/fotos$/, async (req, res, [id], url) => {
     const s = pegarSessao(id);
+    // o celular tenta de novo com a mesma chave: se a foto já tinha chegado, responde com ela
+    const chave = texto(url.searchParams.get('chave'), 40);
+    const repetida = chave && s.fotos.find((f) => f.chave === chave);
+    if (repetida) {
+      req.resume();
+      return json(res, 200, { id: repetida.id });
+    }
     if (s.fotos.length + s.enviando >= config.maxFotos) {
       req.resume();
       throw erro(409, `O limite é de ${config.maxFotos} fotos por pedido.`);
@@ -1375,6 +1485,8 @@ const rotas = [
         w: inteiro(url.searchParams.get('w'), 1, 60000, 0),
         h: inteiro(url.searchParams.get('h'), 1, 60000, 0),
         pronta: false,
+        chegou: Date.now(),
+        chave,
       });
       s.vista = Date.now();
       json(res, 201, { id: fid });
@@ -1405,9 +1517,10 @@ const rotas = [
     const s = pegarSessao(id);
     const f = s.fotos.find((x) => x.id === fid);
     if (f) {
-      s.fotos = s.fotos.filter((x) => x !== f);
+      // se o arquivo não puder ser apagado, a foto continua no pedido e a tela avisa
       await fsp.rm(path.join(dirSessao(id), `${fid}.${f.ext}`), { force: true });
-      await fsp.rm(path.join(dirSessao(id), `${fid}_mini.jpg`), { force: true });
+      s.fotos = s.fotos.filter((x) => x !== f);
+      await fsp.rm(path.join(dirSessao(id), `${fid}_mini.jpg`), { force: true }).catch(() => {});
     }
     json(res, 200, { ok: true });
   }],
@@ -1441,9 +1554,16 @@ const rotas = [
     exigirLocal(req);
     const corpo = await lerJsonCorpo(req);
     const p = await lerPedido(id);
-    p.status = corpo.falhou === true ? 'falhou' : corpo.impresso === true ? 'impresso' : 'salvo';
-    if (corpo.falhou === true) p.erro = texto(corpo.erro, 500);
-    else delete p.erro;
+    if (corpo.cancelado === true && p.status !== 'recebendo') throw erro(409, 'Este pedido já foi concluído.');
+    p.status = corpo.cancelado === true ? 'cancelado' : corpo.falhou === true ? 'falhou' : corpo.impresso === true ? 'impresso' : 'salvo';
+    if (corpo.falhou === true) {
+      p.erro = texto(corpo.erro, 500);
+      // o que já foi para a impressora vem desmarcado no Reimprimir
+      p.enviados = p.itens.map((i) => i.n).filter((n) => Array.isArray(corpo.enviados) && corpo.enviados.includes(n));
+    } else {
+      delete p.erro;
+      delete p.enviados;
+    }
     p.via = ['windows', 'navegador', 'misto'].includes(corpo.via) ? corpo.via : '';
     p.concluido = new Date().toISOString();
     await gravarPedido(p);
@@ -1452,7 +1572,19 @@ const rotas = [
   ['POST', /^\/api\/pedidos\/([\d_-]+)\/imprimir$/, async (req, res, [id]) => {
     exigirLocal(req);
     const corpo = await lerJsonCorpo(req);
-    json(res, 200, await imprimirPedido(await lerPedido(id), corpo.itens));
+    const pedido = await lerPedido(id);
+    if (imprimindo.has(id)) throw erro(409, 'Este pedido já está indo para a impressora. Espere terminar.');
+    const andamento = { folha: 0, total: 0 };
+    imprimindo.set(id, andamento);
+    try {
+      json(res, 200, await imprimirPedido(pedido, corpo.itens, andamento));
+    } finally {
+      imprimindo.delete(id);
+    }
+  }],
+  ['GET', /^\/api\/pedidos\/([\d_-]+)\/andamento$/, async (req, res, [id]) => {
+    exigirLocal(req);
+    json(res, 200, imprimindo.get(id) || { folha: 0, total: 0 });
   }],
 
   /* — painel do lojista — */
@@ -1479,7 +1611,9 @@ const rotas = [
   }],
   ['PUT', /^\/api\/admin\/config$/, async (req, res) => {
     exigirAdmin(req);
-    config = limparConfig(await lerJsonCorpo(req), config);
+    const novo = await lerJsonCorpo(req);
+    conferirConfig(novo);
+    config = limparConfig(novo, config);
     await gravarJson(ARQ_CONFIG, config);
     if (!config.internet) pararTunel();
     else if (totemEmUso) iniciarTunel();
@@ -1682,4 +1816,4 @@ process.on('SIGTERM', encerrar);
 
 if (require.main === module) iniciar();
 
-module.exports = { limparConfig, PADRAO, tipoImagem, argsNavegador, URL_TUNEL, interpretarImpressoras, impressoraAutomatica, papelPara, interpretarResposta, interpretarFila };
+module.exports = { limparConfig, PADRAO, tipoImagem, argsNavegador, URL_TUNEL, interpretarImpressoras, impressoraAutomatica, papelPara, interpretarResposta, interpretarFila, itensEnviados, folhaEnviando };

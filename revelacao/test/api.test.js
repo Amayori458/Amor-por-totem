@@ -74,6 +74,14 @@ test('fluxo completo: sessão, envio, pedido, painel', async () => {
   assert.equal(envio.status, 201);
   const fid = envio.dados.id;
 
+  // reenvio da mesma foto (mesma chave) não cria outra
+  const chave = `/api/sessoes/${s.id}/fotos?nome=mar.jpg&w=10&h=10&chave=abc123`;
+  const ida = await req(chave, { metodo: 'POST', bruto: JPG });
+  const volta = await req(chave, { metodo: 'POST', bruto: JPG });
+  assert.deepEqual([ida.status, volta.status, volta.dados.id], [201, 200, ida.dados.id]);
+  assert.equal((await req(`/api/sessoes/${s.id}`)).dados.pendentes, 2);
+  await req(`/api/sessoes/${s.id}/fotos/${ida.dados.id}`, { metodo: 'DELETE' });
+
   // sem a miniatura a foto ainda não aparece no totem
   let estado = (await req(`/api/sessoes/${s.id}`)).dados;
   assert.equal(estado.fotos.length, 0);
@@ -149,6 +157,35 @@ test('limparConfig valida o que vem do painel', () => {
   assert.equal(c.enderecoPublico, '');
   assert.deepEqual(c.formatos, [{ id: 'grande', nome: 'Grande', largura: 200, altura: 300, preco: 0, ativo: true }]);
   assert.deepEqual(c.wifi, { ssid: 'Loja', senha: 'x', tipo: 'WPA' });
+});
+
+test('painel: valor vazio ou fora do limite é recusado, e nada muda', async () => {
+  const { token } = (await req('/api/admin/entrar', { metodo: 'POST', corpo: { pin: '864213' } })).dados;
+  const antes = (await req('/api/admin/config', { admin: token })).dados.config;
+  const com = (muda) => {
+    const c = structuredClone(antes);
+    muda(c);
+    return req('/api/admin/config', { metodo: 'PUT', admin: token, corpo: c });
+  };
+  for (const [nome, muda] of [
+    ['preço vazio', (c) => (c.formatos[0].preco = null)],
+    ['preço negativo', (c) => (c.modelos[0].preco = -1)],
+    ['tamanho sem nome', (c) => (c.formatos[1].nome = ' ')],
+    ['medida pequena demais', (c) => (c.formatos[1].largura = 2)],
+    ['nenhum tamanho ativo', (c) => c.formatos.forEach((f) => (f.ativo = false))],
+    ['limite vazio', (c) => (c.maxFotos = null)],
+    ['limite zero', (c) => (c.maxCopias = 0)],
+    ['loja sem nome', (c) => (c.loja = '')],
+    ['endereço errado', (c) => (c.enderecoPublico = 'minha loja')],
+  ]) {
+    const r = await com(muda);
+    assert.equal(r.status, 400, nome);
+    assert.match(r.dados.erro, /^Não salvei: /, nome);
+  }
+  assert.deepEqual((await req('/api/admin/config', { admin: token })).dados.config, antes);
+  // só um campo, e a configuração que já estava gravada, continuam passando
+  assert.equal((await req('/api/admin/config', { metodo: 'PUT', admin: token, corpo: { mostrarPrecos: antes.mostrarPrecos } })).status, 200);
+  assert.equal((await com(() => {})).status, 200);
 });
 
 test('reconhece imagens pelo conteúdo e monta os argumentos do navegador', () => {
@@ -237,6 +274,18 @@ test('impressão direta: papel pela medida e leitura da resposta do Windows', as
     assert.equal(r.fase, 'preparo');
   }
 
+  // a folha que está indo agora, lida das linhas do script
+  const { folhaEnviando } = require('../server.js');
+  assert.deepEqual(['{"enviando":3,"total":20}\r', '{"ok":true}', 'lixo', ''].map(folhaEnviando), [3, 0, 0, 0]);
+
+  // itens que foram inteiros: um item com cópias pela metade não conta como enviado
+  const { itensEnviados } = require('../server.js');
+  const itens = [{ n: 1, copias: 2 }, { n: 3, copias: 3 }, { n: 4, copias: 1 }];
+  assert.deepEqual(itensEnviados(itens, { ok: true }), [1, 3, 4]);
+  assert.deepEqual(itensEnviados(itens, { ok: false, enviadas: 4 }), [1]);
+  assert.deepEqual(itensEnviados(itens, { ok: false, enviadas: 5 }), [1, 3]);
+  assert.deepEqual(itensEnviados(itens, { ok: false }), []);
+
   // fora do Windows a rota responde "não disponível, antes de imprimir" e a verificação não acusa erro por isso
   if (process.platform !== 'win32') {
     const p = (await req('/api/pedidos', { metodo: 'POST', corpo: { itens: [{ formato: '10x15', copias: 1 }] } })).dados;
@@ -262,6 +311,15 @@ test('impressão direta: papel pela medida e leitura da resposta do Windows', as
     await req(`/api/pedidos/${p2.id}/concluir`, { metodo: 'POST', corpo: { falhou: true, erro: 'A impressão parou: 6 de 38 folhas' } });
     const g2 = (await req('/api/admin/pedidos', { admin: token })).dados.pedidos.find((x) => x.id === p2.id);
     assert.deepEqual([g2.status, g2.erro], ['falhou', 'A impressão parou: 6 de 38 folhas']);
+    assert.deepEqual(g2.enviados, []);
+    assert.deepEqual((await req(`/api/pedidos/${p2.id}/andamento`)).dados, { folha: 0, total: 0 });
+    // cancelar só vale para pedido que ainda não terminou
+    assert.equal((await req(`/api/pedidos/${p2.id}/concluir`, { metodo: 'POST', corpo: { cancelado: true } })).status, 409);
+    assert.equal((await req(`/api/pedidos/${p.id}/concluir`, { metodo: 'POST', corpo: { cancelado: true } })).status, 200);
+    assert.equal((await req('/api/admin/pedidos', { admin: token })).dados.pedidos.find((x) => x.id === p.id).status, 'cancelado');
+    // o que já foi para a impressora fica anotado (só itens do pedido), para não ser repetido
+    await req(`/api/pedidos/${p2.id}/concluir`, { metodo: 'POST', corpo: { falhou: true, erro: 'parou', enviados: [1, 77, 'x'] } });
+    assert.deepEqual((await req('/api/admin/pedidos', { admin: token })).dados.pedidos.find((x) => x.id === p2.id).enviados, [1]);
   }
 });
 

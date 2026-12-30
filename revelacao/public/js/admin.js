@@ -1,5 +1,5 @@
 /* Painel do lojista: pedidos, configurações e teste de impressão. */
-import { $, $$, el, api, brl, plural } from './comum.js';
+import { $, $$, el, api, brl, plural, ocupar, focarJanela } from './comum.js';
 import { icone, aplicarIcones } from './icones.js';
 import { imprimirGrupos, imprimirPedido } from './imprimir.js';
 
@@ -16,7 +16,10 @@ function botao(rotulo, { variante = '', iconeNome, onclick, ...resto } = {}) {
 
 function modal(titulo, texto, acoes) {
   const fundo = el('div', { class: 'modal' });
-  const fechar = () => fundo.remove();
+  const fechar = () => {
+    fundo.remove();
+    soltarFoco();
+  };
   fundo.append(
     el(
       'div',
@@ -43,12 +46,17 @@ function modal(titulo, texto, acoes) {
     ),
   );
   $('#modais').append(fundo);
+  // Esc só vale quando a primeira escolha é desistir ou só fechar o aviso
+  const soltarFoco = focarJanela($('.modal-caixa', fundo), acoes[0][1] ? null : fechar);
 }
 
 const falhou = (e) => {
   if (e.status === 401) return sair();
   modal('Não deu certo', e.message, [['Entendi', null]]);
 };
+
+/** Todo botão do Painel que espera resposta passa por aqui: trava, avisa e mostra o erro. */
+const trabalhar = (b, rotulo, fn) => ocupar(b, rotulo, () => Promise.resolve().then(fn).catch(falhou));
 
 /* ───────────── PIN ───────────── */
 
@@ -62,6 +70,8 @@ async function entrar() {
   const tentativa = pin;
   pin = '';
   desenharPin();
+  $('#pin-texto').textContent = 'Conferindo…';
+  $('#pin-texto').classList.remove('erro');
   try {
     token = (await api('/api/admin/entrar', { metodo: 'POST', corpo: { pin: tentativa } })).token;
     sessionStorage.setItem(CHAVE, token);
@@ -114,6 +124,7 @@ async function abrirPainel() {
   $('#tela-painel').classList.add('ativa');
   $('#faixa-pin').hidden = !dados.pinPadrao;
   $('#teclado').hidden = dados.plataforma !== 'win32';
+  avisarPrecoEscondido();
   montarForm();
   acompanharTunel();
   montarTeste();
@@ -131,13 +142,13 @@ function trocarAba(nome) {
 
 /* — pedidos — */
 
-const ESTADOS = { impresso: 'Impresso', salvo: 'Salvo na pasta', recebendo: 'Incompleto', falhou: 'Parou na impressão' };
+const ESTADOS = { impresso: 'Impresso', salvo: 'Salvo na pasta', recebendo: 'Incompleto', falhou: 'Parou na impressão', cancelado: 'Cancelado' };
 const dataHora = (iso) => new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 async function carregarPedidos() {
   const { pedidos } = await adm('/api/admin/pedidos');
   const hoje = new Date().toDateString();
-  const deHoje = pedidos.filter((p) => new Date(p.criado).toDateString() === hoje && p.status !== 'recebendo');
+  const deHoje = pedidos.filter((p) => new Date(p.criado).toDateString() === hoje && p.status !== 'recebendo' && p.status !== 'cancelado');
   const soma = (lista, campo) => lista.reduce((s, p) => s + p[campo], 0);
   const indicador = (rotulo, valor) => el('div', { class: 'indicador' }, el('span', { class: 'rotulo' }, rotulo), el('strong', {}, valor));
   $('#indicadores').replaceChildren(
@@ -178,15 +189,15 @@ async function carregarPedidos() {
             el(
               'div',
               { class: 'acoes' },
-              botao('Reimprimir', { iconeNome: 'impressora', onclick: () => reimprimir(p).catch(falhou) }),
-              botao('', { iconeNome: 'pasta', 'aria-label': 'Abrir pasta do pedido', onclick: () => adm('/api/admin/pasta', { metodo: 'POST', corpo: { pedido: p.id } }).catch(falhou) }),
+              botao(reimprimindo.has(p.id) ? 'Reimprimindo…' : 'Reimprimir', { 'data-reimprimir': p.id, iconeNome: 'impressora', 'aria-busy': reimprimindo.has(p.id) ? 'true' : null, onclick: () => reimprimir(p).catch(falhou) }),
+              botao('', { iconeNome: 'pasta', 'aria-label': 'Abrir pasta do pedido', onclick: (e) => trabalhar(e.currentTarget, '', () => adm('/api/admin/pasta', { metodo: 'POST', corpo: { pedido: p.id } })) }),
               botao('', {
                 iconeNome: 'lixo',
                 'aria-label': 'Apagar pedido',
-                onclick: () =>
+                onclick: ({ currentTarget: lixeira }) =>
                   modal(`Apagar o pedido ${String(p.numero).padStart(4, '0')}?`, 'Os arquivos das fotos deste pedido serão apagados deste computador.', [
                     ['Cancelar', null],
-                    ['Apagar', () => adm(`/api/admin/pedidos/${p.id}`, { metodo: 'DELETE' }).then(carregarPedidos).catch(falhou)],
+                    ['Apagar', () => trabalhar(lixeira, '', () => adm(`/api/admin/pedidos/${p.id}`, { metodo: 'DELETE' }).then(carregarPedidos))],
                   ]),
               }),
             ),
@@ -205,10 +216,13 @@ function escolherItens(p) {
       const quanto = i.unidades ? plural(i.unidades, 'unidade', 'unidades') : plural(i.copias, 'cópia', 'cópias');
       return `${String(i.n).padStart(3, '0')} · ${i.formatoNome} · ${quanto}${i.nome ? ` · ${i.nome}` : ''}${i.textos?.length ? ` · “${i.textos.filter(Boolean).join('”, “')}”` : ''}`;
     };
-    const caixas = itens.map((i) => el('input', { type: 'checkbox', checked: true, 'data-n': String(i.n) }));
+    // num pedido que parou no meio, o que já foi para a impressora vem desmarcado
+    const foram = p.status === 'falhou' && p.enviados?.length < itens.length ? p.enviados : [];
+    const caixas = itens.map((i) => el('input', { type: 'checkbox', checked: !foram.includes(i.n), 'data-n': String(i.n) }));
     const fundo = el('div', { class: 'modal' });
     const fechar = (valor) => {
       fundo.remove();
+      soltarFoco();
       resolve(valor);
     };
     const marcarTodos = (v) => caixas.forEach((c) => (c.checked = v));
@@ -221,7 +235,7 @@ function escolherItens(p) {
           { class: 'aviso' },
           el('h2', { class: 't-title' }, `Reimprimir o pedido ${String(p.numero).padStart(4, '0')}`),
           p.erro && el('p', { class: 'editor-alerta' }, el('span', {}, p.erro)),
-          el('p', {}, 'Desmarque o que já saiu certo. Antes, confira se a fila de impressão do Windows está vazia.'),
+          el('p', {}, `${foram.length ? 'O que já foi para a impressora está desmarcado. Confira as folhas que saíram.' : 'Desmarque o que já saiu certo.'} Antes, confira se a fila de impressão do Windows está vazia.`),
           el('div', { class: 'chips' }, botao('Marcar tudo', { onclick: () => marcarTodos(true) }), botao('Desmarcar tudo', { onclick: () => marcarTodos(false) })),
           el('div', { class: 'lista-reimprimir' }, itens.map((i, k) => el('label', { class: 'chave-item' }, caixas[k], el('span', {}, descr(i))))),
           el(
@@ -241,10 +255,24 @@ function escolherItens(p) {
       ),
     );
     $('#modais').append(fundo);
+    const soltarFoco = focarJanela($('.modal-caixa', fundo), () => fechar(null));
   });
 }
 
+/** Pedidos sendo reimpressos agora (o botão da linha fica travado, mesmo se a tabela for refeita). */
+const reimprimindo = new Set();
+function marcarReimpressao(id, sim) {
+  if (sim) reimprimindo.add(id);
+  else reimprimindo.delete(id);
+  const b = $(`[data-reimprimir="${id}"]`);
+  if (!b) return;
+  if (sim) b.setAttribute('aria-busy', 'true');
+  else b.removeAttribute('aria-busy');
+  $('span', b).textContent = sim ? 'Reimprimindo…' : 'Reimprimir';
+}
+
 async function reimprimir(p) {
+  if (reimprimindo.has(p.id)) return;
   const urls = [];
   if (!p.itens.some((i) => i.recebido)) throw new Error('Este pedido não tem fotos gravadas.');
   const escolhidos = await escolherItens(p);
@@ -263,18 +291,88 @@ async function reimprimir(p) {
     }
     return [...grupos.values()];
   };
+  marcarReimpressao(p.id, true);
   try {
-    await imprimirPedido({ pedidoId: p.id, grupos: montar, modo: dados.config.modoImpressao, itens: escolhidos });
+    await imprimirPedido({
+      pedidoId: p.id,
+      grupos: montar,
+      modo: dados.config.modoImpressao,
+      itens: escolhidos,
+      aoEnviar: (folha, total) => {
+        const b = $(`[data-reimprimir="${p.id}"] span`);
+        if (b) b.textContent = `Folha ${folha} de ${total}…`;
+      },
+    });
     modal('Enviado para a impressora', `${plural(escolhidos.length, 'item reenviado', 'itens reenviados')} do pedido ${String(p.numero).padStart(4, '0')}.`, [['Entendi', null]]);
   } finally {
+    marcarReimpressao(p.id, false);
     for (const u of urls) URL.revokeObjectURL(u);
   }
 }
 
 /* — configurações — */
 
+/* Conferência dos campos: cada um tem uma regra (texto → mensagem de erro, ou '' se estiver certo).
+   O aviso aparece embaixo do campo ao sair dele e some assim que o valor fica certo. */
+const regras = new WeakMap();
+let proximoId = 0;
+
+function conferir(entrada) {
+  const mensagem = regras.get(entrada)(entrada.value.trim());
+  let alvo = entrada.nextElementSibling?.classList.contains('erro-campo') ? entrada.nextElementSibling : null;
+  if (mensagem) {
+    if (!alvo) {
+      alvo = el('small', { class: 'erro-campo', role: 'alert', id: `erro-${++proximoId}` });
+      entrada.after(alvo);
+    }
+    if (alvo.textContent !== mensagem) alvo.textContent = mensagem;
+    entrada.setAttribute('aria-invalid', 'true');
+  } else {
+    alvo?.remove();
+    entrada.removeAttribute('aria-invalid');
+  }
+  const descricao = [mensagem && alvo.id, entrada.dataset.dica].filter(Boolean).join(' ');
+  if (descricao) entrada.setAttribute('aria-describedby', descricao);
+  else entrada.removeAttribute('aria-describedby');
+  return !mensagem;
+}
+const comRegra = (entrada, regra) => {
+  regras.set(entrada, regra);
+  return entrada;
+};
+
+/** Aceita 2,50 · 2.50 · R$ 1.250,00. Devolve NaN quando não dá para ter certeza do valor. */
+function lerPreco(v) {
+  const s = String(v).replace(/^\s*R\$/i, '').trim();
+  if (/^\d{1,3}(\.\d{3})+,\d{1,2}$/.test(s)) return Number(s.replaceAll('.', '').replace(',', '.'));
+  return /^\d+([.,]\d{1,2})?$/.test(s) ? Number(s.replace(',', '.')) : NaN;
+}
+/** Medida em milímetros: 102 · 101,6 · 101.6 */
+const lerMedida = (v) => (/^\d+([.,]\d+)?$/.test(String(v).trim()) ? Number(String(v).trim().replace(',', '.')) : NaN);
+const comVirgula = (n) => String(n).replace('.', ',');
+
+const dentro = (n, min, max) => Number.isFinite(n) && n >= min && n <= max;
+const regraNome = (exemplo) => (v) => (v ? '' : `Escreva um nome. Exemplo: ${exemplo}`);
+const regraPreco = (v) => (dentro(lerPreco(v), 0, 9999) ? '' : 'Escreva o preço. Exemplo: 2,50 (ou 0)');
+const regraMedida = (min, max, exemplo) => (v) => (dentro(lerMedida(v), min, max) ? '' : `De ${min} a ${max} mm. Exemplo: ${exemplo}`);
+const regraInteiro = (min, max, exemplo) => (v) => (/^\d+$/.test(v) && dentro(Number(v), min, max) ? '' : `Número inteiro de ${min} a ${max}. Exemplo: ${exemplo}`);
+const regraEndereco = (v) => {
+  try {
+    if (!v || /^https?:$/.test(new URL(v).protocol)) return '';
+  } catch {}
+  return 'Escreva o endereço inteiro. Exemplo: https://fotos.sualoja.com.br';
+};
+const regraPin = (v) => (!v || /^\d{4,8}$/.test(v) ? '' : 'De 4 a 8 números, sem letras. Exemplo: 482615');
+
 function campo(rotulo, entrada, dica) {
-  return el('label', { class: 'campo' }, el('span', {}, rotulo), entrada, dica && el('small', {}, dica));
+  const small = dica && el('small', { id: `dica-${++proximoId}` }, dica);
+  // o nome do campo é só o rótulo; a dica e o aviso de erro entram como descrição
+  entrada.setAttribute('aria-label', rotulo);
+  if (small) {
+    entrada.dataset.dica = small.id;
+    entrada.setAttribute('aria-describedby', small.id);
+  }
+  return el('label', { class: 'campo' }, el('span', {}, rotulo), entrada, small);
 }
 const texto = (nome, valor, extra = {}) => el('input', { type: 'text', name: nome, value: valor ?? '', ...extra });
 const numero = (nome, valor, extra = {}) => el('input', { type: 'number', name: nome, value: String(valor), inputmode: 'decimal', ...extra });
@@ -287,10 +385,10 @@ function linhaFormato(f) {
     'tr',
     {},
     el('td', {}, el('input', { type: 'checkbox', 'data-f': 'ativo', checked: f.ativo, 'aria-label': 'Ativo' })),
-    el('td', {}, el('input', { type: 'text', 'data-f': 'nome', value: f.nome, maxlength: '20', 'aria-label': 'Nome' })),
-    el('td', {}, el('input', { type: 'number', 'data-f': 'largura', value: String(f.largura), min: '20', max: '620', step: '0.1', 'aria-label': 'Largura em mm' })),
-    el('td', {}, el('input', { type: 'number', 'data-f': 'altura', value: String(f.altura), min: '20', max: '620', step: '0.1', 'aria-label': 'Altura em mm' })),
-    el('td', {}, el('input', { type: 'number', 'data-f': 'preco', value: String(f.preco), min: '0', step: '0.01', 'aria-label': 'Preço por cópia' })),
+    el('td', {}, comRegra(el('input', { type: 'text', 'data-f': 'nome', value: f.nome, maxlength: '20', 'aria-label': 'Nome' }), regraNome('10x15'))),
+    el('td', {}, comRegra(el('input', { type: 'text', inputmode: 'decimal', 'data-f': 'largura', value: comVirgula(f.largura), 'aria-label': 'Largura em mm' }), regraMedida(20, 620, '102'))),
+    el('td', {}, comRegra(el('input', { type: 'text', inputmode: 'decimal', 'data-f': 'altura', value: comVirgula(f.altura), 'aria-label': 'Altura em mm' }), regraMedida(20, 620, '152'))),
+    el('td', {}, comRegra(el('input', { type: 'text', inputmode: 'decimal', 'data-f': 'preco', value: comVirgula(f.preco.toFixed(2)), 'aria-label': 'Preço por cópia' }), regraPreco)),
     el('td', {}, botao('', { iconeNome: 'lixo', 'aria-label': 'Remover tamanho', onclick: () => tr.remove() })),
   );
   tr.dataset.id = f.id || '';
@@ -341,9 +439,9 @@ function montarForm() {
               'tr',
               {},
               el('td', {}, el('input', { type: 'checkbox', 'data-m': 'ativo', checked: m.ativo, 'aria-label': 'Ativo' })),
-              el('td', {}, el('input', { type: 'text', 'data-m': 'nome', value: m.nome, maxlength: '30', 'aria-label': 'Nome' })),
+              el('td', {}, comRegra(el('input', { type: 'text', 'data-m': 'nome', value: m.nome, maxlength: '30', 'aria-label': 'Nome' }), regraNome('Ímã 6,5x9'))),
               el('td', {}, descricao),
-              el('td', {}, el('input', { type: 'number', 'data-m': 'preco', value: String(m.preco), min: '0', step: '0.01', 'aria-label': 'Preço' })),
+              el('td', {}, comRegra(el('input', { type: 'text', inputmode: 'decimal', 'data-m': 'preco', value: comVirgula(m.preco.toFixed(2)), 'aria-label': 'Preço' }), regraPreco)),
             );
             tr.dataset.id = m.id;
             return tr;
@@ -354,8 +452,8 @@ function montarForm() {
     bloco(
       'Loja',
       '',
-      campo('Nome da loja', texto('loja', c.loja, { maxlength: '60' })),
-      campo('Frase da tela inicial', texto('chamada', c.chamada, { maxlength: '80' })),
+      campo('Nome da loja', comRegra(texto('loja', c.loja, { maxlength: '60' }), regraNome('Amor por Fotos'))),
+      campo('Frase da tela inicial', comRegra(texto('chamada', c.chamada, { maxlength: '80' }), (v) => (v ? '' : 'Escreva uma frase. Exemplo: Revele suas fotos na hora'))),
       campo('Mensagem ao terminar', texto('mensagemFinal', c.mensagemFinal, { maxlength: '160' })),
     ),
     bloco(
@@ -363,16 +461,16 @@ function montarForm() {
       '',
       chave('mostrarPrecos', 'Mostrar preços e total (pagamento no balcão)', c.mostrarPrecos),
       el('small', {}, 'O programa nunca cobra. Com esta opção ligada, ele só mostra o total para o cliente pagar no balcão.'),
-      el('div', { class: 'dupla' }, campo('Máximo de fotos por pedido', numero('maxFotos', c.maxFotos, { min: '1', max: '500' })), campo('Máximo de cópias por foto', numero('maxCopias', c.maxCopias, { min: '1', max: '99' }))),
+      el('div', { class: 'dupla' }, campo('Máximo de fotos por pedido', comRegra(numero('maxFotos', c.maxFotos, { min: '1', max: '500' }), regraInteiro(1, 500, 300))), campo('Máximo de cópias por foto', comRegra(numero('maxCopias', c.maxCopias, { min: '1', max: '99' }), regraInteiro(1, 99, 20)))),
       chave('permitirBorda', 'Oferecer borda branca', c.permitirBorda),
-      el('div', { class: 'dupla' }, campo('Largura da borda (mm)', numero('bordaMm', c.bordaMm, { min: '0', max: '20', step: '0.5' })), campo('Voltar ao início sem toque (s)', numero('ociosoSeg', c.ociosoSeg, { min: '30', max: '900' }))),
+      el('div', { class: 'dupla' }, campo('Largura da borda (mm)', comRegra(texto('bordaMm', comVirgula(c.bordaMm), { inputmode: 'decimal' }), regraMedida(0, 20, '4'))), campo('Voltar ao início sem toque (s)', comRegra(numero('ociosoSeg', c.ociosoSeg, { min: '30', max: '900' }), regraInteiro(30, 900, 120)), 'Com um celular conectado, a tela de envio espera 3 vezes mais.')),
     ),
     bloco(
       'Fotos pelo celular (só no totem)',
       '',
       chave('internet', 'Receber pelo 4G/5G do cliente (sem Wi-Fi da loja)', c.internet),
       el('small', { id: 'estado-tunel' }, textoTunel()),
-      campo('Endereço fixo do QR Code (opcional)', texto('enderecoPublico', c.enderecoPublico, { placeholder: 'automático' }), `Só preencha se você tiver um domínio próprio apontando para a porta ${dados.portaInternet} deste computador. Vazio, o totem escolhe sozinho. Rede local encontrada: ${rede}.`),
+      campo('Endereço fixo do QR Code (opcional)', comRegra(texto('enderecoPublico', c.enderecoPublico, { placeholder: 'automático' }), regraEndereco), `Só preencha se você tiver um domínio próprio apontando para a porta ${dados.portaInternet} deste computador. Vazio, o totem escolhe sozinho. Rede local encontrada: ${rede}.`),
       el('div', { class: 'dupla' }, campo('Wi-Fi da loja (nome)', texto('wifi.ssid', c.wifi.ssid, { maxlength: '32' })), campo('Senha do Wi-Fi', texto('wifi.senha', c.wifi.senha, { maxlength: '63' }))),
       el('small', {}, 'O Wi-Fi é o plano B: se o totem ficar sem internet, o QR Code passa a usar a rede da loja e um segundo código conecta o celular do cliente a ela.'),
       chave('pendrive', 'Aceitar pendrive ou cartão', c.pendrive),
@@ -395,14 +493,26 @@ function montarForm() {
         'Automático: o totem manda direto para a impressora escolhendo o papel pelo driver; se isso não estiver disponível, imprime pelo navegador na impressora padrão. Troque aqui se um dos dois caminhos não sair bem no teste.',
       ),
       el('small', {}, `Desligado, o totem só grava as fotos prontas na pasta de pedidos (${dados.pastaPedidos}) para você imprimir por outro programa.`),
-      el('div', { class: 'dupla' }, campo('Resolução (dpi)', numero('dpi', c.dpi, { min: '150', max: '600' })), campo('Guardar pedidos por (dias)', numero('diasGuardar', c.diasGuardar, { min: '0', max: '365' }), '0 = nunca apagar')),
+      el('div', { class: 'dupla' }, campo('Resolução (dpi)', comRegra(numero('dpi', c.dpi, { min: '150', max: '600' }), regraInteiro(150, 600, 300))), campo('Guardar pedidos por (dias)', comRegra(numero('diasGuardar', c.diasGuardar, { min: '0', max: '365' }), regraInteiro(0, 365, 7)), '0 = nunca apagar')),
     ),
-    bloco('Segurança', '', campo('Novo PIN do painel', texto('novoPin', '', { inputmode: 'numeric', maxlength: '8', placeholder: 'deixe vazio para manter' }), 'De 4 a 8 números.')),
+    bloco('Segurança', '', campo('Novo PIN do painel', comRegra(texto('novoPin', '', { inputmode: 'numeric', maxlength: '8', placeholder: 'deixe vazio para manter' }), regraPin), 'De 4 a 8 números.')),
   );
+}
+
+/** Confere tudo antes de salvar; se algo estiver errado, avisa e leva até o primeiro campo. */
+function podeSalvar(f) {
+  const errados = $$('input', f).filter((x) => regras.has(x) && !conferir(x));
+  const semTamanho = !$$('#tabela-formatos [data-f="ativo"]', f).some((x) => x.checked);
+  const aviso = errados.length ? `Não salvei: ${plural(errados.length, 'campo precisa', 'campos precisam')} de correção.` : semTamanho ? 'Não salvei: deixe pelo menos um tamanho de foto ativo.' : '';
+  $('#salvo').textContent = aviso;
+  $('#salvo').classList.toggle('erro', !!aviso);
+  if (aviso) (errados[0] || $('#tabela-formatos input', f))?.focus();
+  return !aviso;
 }
 
 async function salvar() {
   const f = $('#form');
+  if (!podeSalvar(f)) return;
   const v = (nome) => f.elements[nome];
   const novo = {
     loja: v('loja').value,
@@ -412,7 +522,7 @@ async function salvar() {
     maxFotos: Number(v('maxFotos').value),
     maxCopias: Number(v('maxCopias').value),
     permitirBorda: v('permitirBorda').checked,
-    bordaMm: Number(v('bordaMm').value),
+    bordaMm: lerMedida(v('bordaMm').value),
     ociosoSeg: Number(v('ociosoSeg').value),
     internet: v('internet').checked,
     enderecoPublico: v('enderecoPublico').value,
@@ -424,16 +534,16 @@ async function salvar() {
     diasGuardar: Number(v('diasGuardar').value),
     modelos: $$('#tabela-modelos tbody tr', f).map((tr) => {
       const c = (n) => $(`[data-m="${n}"]`, tr);
-      return { id: tr.dataset.id, nome: c('nome').value, preco: Number(c('preco').value), ativo: c('ativo').checked };
+      return { id: tr.dataset.id, nome: c('nome').value, preco: lerPreco(c('preco').value), ativo: c('ativo').checked };
     }),
     formatos: $$('#tabela-formatos tbody tr', f).map((tr) => {
       const c = (n) => $(`[data-f="${n}"]`, tr);
-      return { id: tr.dataset.id, nome: c('nome').value, largura: Number(c('largura').value), altura: Number(c('altura').value), preco: Number(c('preco').value), ativo: c('ativo').checked };
+      return { id: tr.dataset.id, nome: c('nome').value, largura: lerMedida(c('largura').value), altura: lerMedida(c('altura').value), preco: lerPreco(c('preco').value), ativo: c('ativo').checked };
     }),
   };
   const novoPin = v('novoPin').value.trim();
-  if (novoPin && !/^\d{4,8}$/.test(novoPin)) return modal('PIN inválido', 'O PIN deve ter de 4 a 8 números.', [['Entendi', null]]);
-  const resp = await adm('/api/admin/config', { metodo: 'PUT', corpo: novo });
+  f.inert = true; // o formulário é refeito com o que ficou salvo: nada digitado agora pode se perder
+  const resp = await adm('/api/admin/config', { metodo: 'PUT', corpo: novo }).finally(() => (f.inert = false));
   if (novoPin) {
     await adm('/api/admin/pin', { metodo: 'POST', corpo: { novo: novoPin } });
     dados.pinPadrao = false;
@@ -441,10 +551,28 @@ async function salvar() {
   }
   dados.config = resp.config;
   dados.tunel = resp.tunel;
+  avisarPrecoEscondido();
   montarForm();
   acompanharTunel();
   montarTeste();
   $('#salvo').textContent = `Salvo às ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}. Vale a partir do próximo cliente.`;
+}
+
+/** Preço cadastrado com "Mostrar preços" desligado: o total é gravado, mas o cliente não vê. */
+function avisarPrecoEscondido() {
+  const c = dados.config;
+  const temPreco = [...c.formatos, ...(c.modelos || [])].some((x) => x.ativo && x.preco > 0);
+  $('#faixa-preco').hidden = c.mostrarPrecos || !temPreco;
+}
+
+/** Liga só esta opção; o que estiver sendo editado no formulário continua como está. */
+async function ligarPrecos() {
+  dados.config.mostrarPrecos = (await adm('/api/admin/config', { metodo: 'PUT', corpo: { mostrarPrecos: true } })).config.mostrarPrecos;
+  $('#form').elements.mostrarPrecos.checked = true;
+  avisarPrecoEscondido();
+  $('#salvo').textContent = 'Preços à mostra a partir do próximo cliente.';
+  $('#salvo').classList.remove('erro');
+  await carregarPedidos(); // o total do dia passa a aparecer
 }
 
 /* — túnel da internet — */
@@ -553,10 +681,16 @@ function desenharImpressoras(r) {
         ),
         i.padrao
           ? el('span', { class: 'af-badge af-badge-novo' }, 'Em uso')
-          : botao('Usar esta', { variante: i.virtual || i.excluindo ? '' : 'primary', disabled: i.excluindo || null, onclick: () => adm('/api/admin/impressora', { metodo: 'POST', corpo: { nome: i.nome } }).then(desenharImpressoras).catch(falhou) }),
+          : botao('Usar esta', { variante: i.virtual || i.excluindo ? '' : 'primary', disabled: i.excluindo || null, onclick: (e) => usarImpressora(e.currentTarget, i.nome) }),
       ),
     ),
   );
+}
+
+/** Troca a impressora; enquanto o Windows responde, nenhuma outra pode ser escolhida. */
+async function usarImpressora(b, nome) {
+  if ($('#imp-lista [aria-busy="true"]')) return;
+  await trabalhar(b, 'Trocando…', () => adm('/api/admin/impressora', { metodo: 'POST', corpo: { nome } }).then(desenharImpressoras));
 }
 
 const carregarImpressoras = () => adm('/api/admin/impressoras').then(desenharImpressoras);
@@ -656,18 +790,29 @@ for (const voltar of $$('a.voltar')) {
   });
 }
 for (const b of $$('#abas .af-chip')) b.addEventListener('click', () => trocarAba(b.dataset.aba));
-$('#atualizar').addEventListener('click', () => carregarPedidos().catch(falhou));
-$('#pasta').addEventListener('click', () => adm('/api/admin/pasta', { metodo: 'POST', corpo: {} }).catch(falhou));
-$('#salvar').addEventListener('click', () => salvar().catch(falhou));
-$('#teste').addEventListener('click', () => imprimirTeste().catch(falhou));
-$('#ver-de-novo').addEventListener('click', () => verificar().catch(falhou));
-$('#imp-atualizar').addEventListener('click', () => carregarImpressoras().catch(falhou));
-$('#imp-preferencias').addEventListener('click', () => adm('/api/admin/impressora/preferencias', { metodo: 'POST' }).catch(falhou));
-$('#teclado').addEventListener('click', () => adm('/api/admin/teclado', { metodo: 'POST' }).catch(falhou));
+// confere cada campo ao sair dele; enquanto houver aviso, reconfere a cada letra para ele sumir logo
+$('#form').addEventListener('focusout', (e) => regras.has(e.target) && conferir(e.target));
+$('#form').addEventListener('input', (e) => {
+  if (regras.has(e.target) && e.target.hasAttribute('aria-invalid')) conferir(e.target);
+  $('#salvo').textContent = '';
+});
+for (const [id, rotulo, fn] of [
+  ['#atualizar', 'Atualizando…', carregarPedidos],
+  ['#pasta', 'Abrindo a pasta…', () => adm('/api/admin/pasta', { metodo: 'POST', corpo: {} })],
+  ['#salvar', 'Salvando…', salvar],
+  ['#ligar-precos', 'Ligando…', ligarPrecos],
+  ['#teste', 'Enviando teste…', imprimirTeste],
+  ['#ver-de-novo', 'Verificando…', verificar],
+  ['#imp-atualizar', 'Atualizando…', carregarImpressoras],
+  ['#imp-preferencias', 'Abrindo…', () => adm('/api/admin/impressora/preferencias', { metodo: 'POST' })],
+  ['#teclado', 'Abrindo…', () => adm('/api/admin/teclado', { metodo: 'POST' })],
+]) {
+  $(id).addEventListener('click', (e) => trabalhar(e.currentTarget, rotulo, fn));
+}
 $('#encerrar').addEventListener('click', () =>
   modal('Fechar o programa?', 'A janela de revelação e o servidor serão encerrados. Para abrir de novo, use o atalho “Iniciar-Revelacao”.', [
     ['Cancelar', null],
-    ['Fechar programa', () => adm('/api/admin/encerrar', { metodo: 'POST' }).then(() => document.body.replaceChildren(el('p', { class: 'vazio t-lead' }, 'Programa encerrado. Você já pode fechar esta janela.'))).catch(falhou)],
+    ['Fechar programa', () => trabalhar($('#encerrar'), 'Fechando…', () => adm('/api/admin/encerrar', { metodo: 'POST' }).then(() => document.body.replaceChildren(el('p', { class: 'vazio t-lead' }, 'Programa encerrado. Você já pode fechar esta janela.'))))],
   ]),
 );
 
