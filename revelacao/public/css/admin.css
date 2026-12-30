@@ -5,6 +5,7 @@ body.painel { -webkit-user-select: text; user-select: text; }
 .painel-topo { display: flex; flex-wrap: wrap; gap: 1rem 2rem; }
 .painel-topo .abas { margin-right: auto; }
 .faixa { background: var(--coracao-soft); color: var(--coracao); font-weight: 600; padding: .8rem 2rem; }
+.faixa-acao { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.4rem; }
 .aba { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .aba-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem 2rem; }
 

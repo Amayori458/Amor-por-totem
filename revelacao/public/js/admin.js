@@ -124,6 +124,7 @@ async function abrirPainel() {
   $('#tela-painel').classList.add('ativa');
   $('#faixa-pin').hidden = !dados.pinPadrao;
   $('#teclado').hidden = dados.plataforma !== 'win32';
+  avisarPrecoEscondido();
   montarForm();
   acompanharTunel();
   montarTeste();
@@ -550,10 +551,28 @@ async function salvar() {
   }
   dados.config = resp.config;
   dados.tunel = resp.tunel;
+  avisarPrecoEscondido();
   montarForm();
   acompanharTunel();
   montarTeste();
   $('#salvo').textContent = `Salvo às ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}. Vale a partir do próximo cliente.`;
+}
+
+/** Preço cadastrado com "Mostrar preços" desligado: o total é gravado, mas o cliente não vê. */
+function avisarPrecoEscondido() {
+  const c = dados.config;
+  const temPreco = [...c.formatos, ...(c.modelos || [])].some((x) => x.ativo && x.preco > 0);
+  $('#faixa-preco').hidden = c.mostrarPrecos || !temPreco;
+}
+
+/** Liga só esta opção; o que estiver sendo editado no formulário continua como está. */
+async function ligarPrecos() {
+  dados.config.mostrarPrecos = (await adm('/api/admin/config', { metodo: 'PUT', corpo: { mostrarPrecos: true } })).config.mostrarPrecos;
+  $('#form').elements.mostrarPrecos.checked = true;
+  avisarPrecoEscondido();
+  $('#salvo').textContent = 'Preços à mostra a partir do próximo cliente.';
+  $('#salvo').classList.remove('erro');
+  await carregarPedidos(); // o total do dia passa a aparecer
 }
 
 /* — túnel da internet — */
@@ -781,6 +800,7 @@ for (const [id, rotulo, fn] of [
   ['#atualizar', 'Atualizando…', carregarPedidos],
   ['#pasta', 'Abrindo a pasta…', () => adm('/api/admin/pasta', { metodo: 'POST', corpo: {} })],
   ['#salvar', 'Salvando…', salvar],
+  ['#ligar-precos', 'Ligando…', ligarPrecos],
   ['#teste', 'Enviando teste…', imprimirTeste],
   ['#ver-de-novo', 'Verificando…', verificar],
   ['#imp-atualizar', 'Atualizando…', carregarImpressoras],
