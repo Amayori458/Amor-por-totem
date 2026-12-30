@@ -65,20 +65,25 @@ function Main({ onLogout }: { onLogout: () => void }) {
   const [metaError, setMetaError] = useState("");
   const guarda: Guarda = useRef({ mudou: false, enviando: false });
   const origem = useRef<HTMLElement | null>(null);
+  const aberta = useRef(false); // há uma janela aberta
+  aberta.current = sheet !== null;
+  const expirou = useRef(false);
 
   const load = useCallback(async () => {
     try {
       const [s, t] = await Promise.all([api<Summary>(`/summary?month=${month}`), api<Tx[]>(`/transactions?month=${month}`)]);
       setSummary(s); setTxs(t); setError("");
     } catch (err) {
-      if (err instanceof Unauthorized) onLogout(); else setError((err as Error).message);
+      // Com a janela aberta, sair agora apagaria o que está sendo digitado: ela mesma pede a senha.
+      if (err instanceof Unauthorized && aberta.current) expirou.current = true;
+      else if (err instanceof Unauthorized) onLogout(); else setError((err as Error).message);
     }
   }, [month, onLogout]);
 
   useEffect(() => { load(); }, [load]);
   const loadMeta = useCallback(() => {
     setMetaError("");
-    api<Meta>("/meta").then(setMeta, (err) => setMetaError((err as Error).message || "Não consegui carregar."));
+    api<Meta>("/meta").then(setMeta, (err) => { if (err instanceof Unauthorized) expirou.current = true; setMetaError((err as Error).message || "Não consegui carregar."); });
   }, []);
   // Se as contas e categorias falharam ao abrir, tenta de novo quando alguém precisa delas.
   const needsMeta = sheet !== null || tab === "automacao";
@@ -93,6 +98,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
     if (guarda.current.enviando) return;
     if (guarda.current.mudou && !confirm("Fechar e perder o que você digitou?")) return;
     setSheet(null);
+    if (expirou.current) { expirou.current = false; aberta.current = false; load(); }
   };
   useEffect(() => {
     if (!sheet) { origem.current?.focus(); return; }
@@ -279,6 +285,26 @@ function lerCampoValor(texto: string): { error?: string; note?: string } {
   return { note: `Será gravado ${brl(v.cents)}` };
 }
 
+/** Sessão vencida no meio de um formulário: entra de novo ali mesmo, sem perder o que foi digitado. */
+function Relogin({ onDone }: { onDone: () => void }) {
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("Sua sessão terminou. Entre de novo para salvar; o que você digitou continua aqui.");
+  const [busy, setBusy] = useState(false);
+  const enter = async () => {
+    if (busy || !password) return;
+    setBusy(true);
+    try { await api("/login", { method: "POST", body: { password } }); onDone(); }
+    catch (err) { setError((err as Error).message); setBusy(false); }
+  };
+  return (
+    <div className="copy">
+      <p className="error label" role="alert">{error}</p>
+      <input type="password" autoComplete="current-password" aria-label="Senha" placeholder="Senha" value={password} autoFocus onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); enter(); } }} />
+      <button type="button" disabled={busy || !password} aria-busy={busy} onClick={enter}>{busy ? "Entrando…" : "Entrar"}</button>
+    </div>
+  );
+}
+
 function TxForm({ guarda, meta, tx, onClose, onSaved }: { guarda: Guarda; meta: Meta; tx: Tx | null; onClose: () => void; onSaved: () => void }) {
   const toLocal = (iso?: string) => {
     const d = iso ? new Date(iso) : new Date();
@@ -296,6 +322,7 @@ function TxForm({ guarda, meta, tx, onClose, onSaved }: { guarda: Guarda; meta: 
   const leave = (field: string) => () => { if (!pressing.current && document.hasFocus()) setSeen((s) => ({ ...s, [field]: true })); };
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<"" | "salvar" | "excluir">("");
+  const [expired, setExpired] = useState(false);
   const now = JSON.stringify([kind, amount, description, category, account, when]);
   const [start] = useState(now);
   guarda.current = { mudou: now !== start, enviando: !!busy };
@@ -310,16 +337,19 @@ function TxForm({ guarda, meta, tx, onClose, onSaved }: { guarda: Guarda; meta: 
 
   const run = async (what: "salvar" | "excluir", fn: () => Promise<unknown>) => {
     setBusy(what); setError("");
-    try { await fn(); onSaved(); } catch (err) { setError((err as Error).message); setBusy(""); }
+    try { await fn(); onSaved(); } catch (err) { if (err instanceof Unauthorized) setExpired(true); else setError((err as Error).message); setBusy(""); }
   };
   const save = (e: FormEvent) => {
     e.preventDefault();
-    if (lerCampoValor(amount).error) { setSeen((s) => ({ ...s, amount: true })); document.getElementById("valor")?.focus(); return; }
+    const bad = lerCampoValor(amount).error ? "valor" : !description.trim() ? "descricao" : Number.isNaN(Date.parse(when)) ? "quando" : "";
+    if (bad) { setSeen({ amount: true, description: true, when: true }); document.getElementById(bad)?.focus(); return; }
     const body = { kind, amount, description, category, account, occurred_at: new Date(when).toISOString() };
     if (!busy) run("salvar", () => api(tx ? `/transactions/${tx.id}` : "/transactions", { method: tx ? "PATCH" : "POST", body }));
   };
 
   const amountMsg = seen.amount ? lerCampoValor(amount) : {};
+  const descMsg = seen.description && !description.trim() ? "Escreva uma descrição, como Padaria." : "";
+  const whenMsg = seen.when && Number.isNaN(Date.parse(when)) ? "Coloque a data e a hora, como 08/01/2027 14:30." : "";
 
   return (
     <form onSubmit={save} noValidate onPointerDown={(e) => { pressing.current = !!(e.target as HTMLElement).closest("button"); }} onPointerUp={() => { pressing.current = false; }} onKeyDown={() => { pressing.current = false; }}>
@@ -330,14 +360,15 @@ function TxForm({ guarda, meta, tx, onClose, onSaved }: { guarda: Guarda; meta: 
         ))}
       </div>
       <Field label="Valor (R$)" msgId="valor-msg" {...amountMsg}><input id="valor" aria-describedby="valor-msg" aria-invalid={!!amountMsg.error} inputMode="decimal" placeholder="0,00" value={amount} onChange={(e) => setAmount(e.target.value)} onBlur={leave("amount")} required autoFocus={!tx} /></Field>
-      <Field label="Descrição"><input value={description} maxLength={80} onChange={(e) => setDescription(e.target.value)} required /></Field>
+      <Field label="Descrição" msgId="descricao-msg" error={descMsg}><input id="descricao" aria-describedby="descricao-msg" aria-invalid={!!descMsg} value={description} maxLength={80} onChange={(e) => setDescription(e.target.value)} onBlur={leave("description")} required /></Field>
       <div className="two">
         <Field label="Categoria"><select value={category} onChange={(e) => setCategory(e.target.value)}>{categories.map((c) => <option key={c}>{c}</option>)}</select></Field>
         <Field label="Conta"><select value={account} onChange={(e) => setAccount(e.target.value)}>{[...new Set([account, ...meta.accounts])].map((a) => <option key={a}>{a}</option>)}</select></Field>
       </div>
-      <Field label="Data e hora"><input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} required /></Field>
+      <Field label="Data e hora" msgId="quando-msg" error={whenMsg}><input id="quando" aria-describedby="quando-msg" aria-invalid={!!whenMsg} type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} onBlur={leave("when")} required /></Field>
       {tx?.raw_text && <p className="raw"><span className="label">Notificação original</span>{tx.raw_text}</p>}
       {error && <p className="error" role="alert">{error}</p>}
+      {expired && <Relogin onDone={() => { setExpired(false); setError(""); }} />}
       <div className="actions">
         {tx && <button type="button" className="danger" disabled={!!busy} aria-busy={busy === "excluir"} onClick={() => { if (confirm("Excluir este lançamento?")) run("excluir", () => api(`/transactions/${tx.id}`, { method: "DELETE" })); }}>{busy === "excluir" ? "Excluindo…" : "Excluir"}</button>}
         <button className="primary" disabled={!!busy} aria-busy={busy === "salvar"}>{busy === "salvar" ? "Salvando…" : tx?.needs_review ? "Confirmar" : "Salvar"}</button>
@@ -350,13 +381,14 @@ function PasteForm({ guarda, onClose, onSaved }: { guarda: Guarda; onClose: () =
   const [text, setText] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [expired, setExpired] = useState(false);
   guarda.current = { mudou: !!text.trim(), enviando: busy };
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
     setBusy(true); setError("");
     try { await api("/ingest", { method: "POST", body: { text } }); onSaved(); }
-    catch (err) { setError((err as Error).message); setBusy(false); }
+    catch (err) { if (err instanceof Unauthorized) setExpired(true); else setError((err as Error).message); setBusy(false); }
   };
   return (
     <form onSubmit={submit}>
@@ -365,6 +397,7 @@ function PasteForm({ guarda, onClose, onSaved }: { guarda: Guarda; onClose: () =
         <textarea rows={6} value={text} onChange={(e) => setText(e.target.value)} placeholder={"Compra aprovada\nCompra de R$ 25,90 APROVADA em PADARIA…"} required autoFocus />
       </Field>
       {error && <p className="error" role="alert">{error}</p>}
+      {expired && <Relogin onDone={() => setExpired(false)} />}
       <div className="actions"><button className="primary" disabled={busy || !text.trim()} aria-busy={busy}>{busy ? "Registrando…" : "Registrar"}</button></div>
     </form>
   );

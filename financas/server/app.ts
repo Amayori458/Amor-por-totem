@@ -147,6 +147,17 @@ app.get("/api/summary", requireAuth, wrap(async (req, res) => {
   });
 }));
 
+// O que dizer à pessoa quando um campo não passa.
+const FIELD_ERRORS: Record<string, string> = {
+  amount: "Digite um valor maior que zero, como 25,90.",
+  kind: "Escolha entrada, saída ou investimento.",
+  description: "Escreva uma descrição, como Padaria.",
+  category: "Escolha uma categoria.",
+  account: "Escolha uma conta.",
+  occurred_at: "Confira a data e a hora, como 08/01/2027 14:30.",
+};
+const invalid = (errors: string[]) => ({ error: errors.map((k) => FIELD_ERRORS[k]).join(" "), fields: errors });
+
 function readFields(body: Record<string, unknown>, partial: boolean) {
   const out: Record<string, unknown> = {};
   const errors: string[] = [];
@@ -173,7 +184,7 @@ function readFields(body: Record<string, unknown>, partial: boolean) {
 
 app.post("/api/transactions", requireAuth, wrap(async (req, res) => {
   const { out, errors } = readFields(req.body ?? {}, false);
-  if (errors.length) return res.status(400).json({ error: `Campos inválidos: ${errors.join(", ")}` });
+  if (errors.length) return res.status(400).json(invalid(errors));
   const r = await db().query(
     `INSERT INTO transactions (occurred_at, amount_cents, kind, description, category, account, source)
      VALUES (COALESCE($1, now()),$2,$3,$4,$5,$6,'manual') RETURNING ${COLS}`,
@@ -183,7 +194,7 @@ app.post("/api/transactions", requireAuth, wrap(async (req, res) => {
 
 app.patch("/api/transactions/:id", requireAuth, wrap(async (req, res) => {
   const { out, errors } = readFields(req.body ?? {}, true);
-  if (errors.length) return res.status(400).json({ error: `Campos inválidos: ${errors.join(", ")}` });
+  if (errors.length) return res.status(400).json(invalid(errors));
   if (out.needs_review === undefined) out.needs_review = false; // editar = revisado
   const keys = Object.keys(out);
   const r = await db().query(

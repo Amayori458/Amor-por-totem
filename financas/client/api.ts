@@ -34,7 +34,9 @@ export interface Meta {
 // Sem resposta nesse tempo, o botão é liberado e a pessoa é avisada.
 const LIMITE_MS = 30_000;
 
-export class Unauthorized extends Error {}
+export class Unauthorized extends Error {
+  constructor() { super("Sua sessão terminou. Entre de novo."); }
+}
 
 export async function api<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
   const res = await fetch(`/api${path}`, {
