@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseAmountCents, parseNotifications } from "./parser.js";
+import { lerValor, parseAmountCents, parseNotifications } from "./parser.js";
 
 const one = (text: string, hints = {}) => {
   const r = parseNotifications(text, hints);
@@ -15,6 +15,39 @@ test("valores em reais", () => {
   assert.equal(parseAmountCents("25.90"), 2590);
   assert.equal(parseAmountCents("1.500"), 150000);
   assert.equal(parseAmountCents("abc"), null);
+});
+
+test("ponto ou vírgula nos centavos dá o mesmo valor", () => {
+  const certos: [string, number][] = [
+    ["1,234.56", 123456], ["1.234,56", 123456], ["25.90", 2590], ["25,90", 2590], ["R$ 25.90", 2590], ["R$25,9", 2590],
+    ["1.500", 150000], ["1500", 150000], ["R$ 1.500,00", 150000], ["1,500.00", 150000], ["1.234.567,89", 123456789], ["1,234,567", 123456700],
+    ["1 234,56", 123456], ["-R$ 25,90", 2590], ["25,90 reais", 2590], ["25,", 2500], ["0,50", 50], ["0.05", 5], ["1234.5", 123450],
+  ];
+  for (const [texto, cents] of certos) assert.deepEqual(lerValor(texto), { cents, duvida: false }, texto);
+});
+
+test("valor que dá para ler de dois jeitos fica em dúvida, sem adivinhar", () => {
+  for (const texto of ["1,500", "R$ 25,900", "0,500", "1.23.4", "12.34,56", "1500.555", "US$ 10.00", "12 50", "2x 25,90"]) {
+    assert.equal(lerValor(texto)?.duvida, true, texto);
+    assert.equal(parseAmountCents(texto), null, texto);
+  }
+  for (const texto of ["", "abc", "R$", ".,"]) assert.equal(lerValor(texto), null, texto);
+});
+
+test("notificação com valor em outro formato", () => {
+  const ler = (v: string) => { const p = one(`Compra de ${v} APROVADA em PADARIA BELA VISTA`); return [p.amountCents, p.needsReview, p.description]; };
+  assert.deepEqual(ler("R$ 25.90"), [2590, false, "PADARIA BELA VISTA"]);
+  assert.deepEqual(ler("R$ 1,234.56"), [123456, false, "PADARIA BELA VISTA"]);
+  assert.deepEqual(ler("R$ 1.234,56"), [123456, false, "PADARIA BELA VISTA"]);
+  assert.deepEqual(ler("R$ 1.500"), [150000, false, "PADARIA BELA VISTA"]);
+  assert.deepEqual(ler("R$ 1500"), [150000, false, "PADARIA BELA VISTA"]);
+  assert.deepEqual(ler("R$ 1 234,56"), [123456, false, "PADARIA BELA VISTA"]);
+  assert.deepEqual(ler("R$ 1,500"), [150000, true, "PADARIA BELA VISTA"]);
+  assert.equal(one("Você pagou R$ 30,00, em 2x, para UBER").amountCents, 3000);
+  assert.equal(one("Você pagou R$ 30.").amountCents, 3000);
+  const c = one("", { merchant: "Posto Shell", amount: "R$ 1,500", card: "Nubank" });
+  assert.deepEqual([c.amountCents, c.needsReview], [150000, true]);
+  assert.deepEqual([one("", { merchant: "Posto Shell", amount: "R$ 25.90" }).amountCents, one("", { merchant: "Loja", amount: "US$ 10.00" }).needsReview], [2590, true]);
 });
 
 test("Nubank: compra no cartão", () => {
