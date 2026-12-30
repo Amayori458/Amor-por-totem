@@ -121,6 +121,19 @@ function Main({ onLogout }: { onLogout: () => void }) {
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [load]);
 
+  /** Confirmar uma revisão sem mudar nada: tira o ⚠ na hora; se o servidor falhar, devolve e avisa. */
+  const confirmTx = async (tx: Tx) => {
+    const mark = (needs_review: boolean) => {
+      setTxs((l) => l && l.map((t) => (t.id === tx.id ? { ...t, needs_review } : t)));
+      setSummary((s) => s && { ...s, needsReview: Math.max(0, s.needsReview + (needs_review ? 1 : -1)) });
+    };
+    mark(false); setSheet(null); setError("");
+    try { await api(`/transactions/${tx.id}`, { method: "PATCH", body: { needs_review: false } }); }
+    catch (err) {
+      mark(true);
+      if (err instanceof Unauthorized) onLogout(); else setError(`“${tx.description}” continua para revisar. ${(err as Error).message}`);
+    }
+  };
   const goReview = (on: boolean) => { if (on !== review) { setTxs(null); setReview(on); } };
   const goMonth = (m: string) => { goReview(false); setMonth(m); };
 
@@ -153,7 +166,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
               ? <PasteForm guarda={guarda} onClose={close} onSaved={load} />
               : !meta
               ? <MetaWait error={metaError} onRetry={loadMeta} onClose={close} />
-              : <TxForm guarda={guarda} meta={meta} tx={sheet.mode === "edit" ? sheet.tx : null} onClose={close} onSaved={() => { setSheet(null); load(); }} />}
+              : <TxForm guarda={guarda} meta={meta} tx={sheet.mode === "edit" ? sheet.tx : null} onClose={close} onConfirm={confirmTx} onSaved={() => { setSheet(null); load(); }} />}
           </div>
         </div>
       )}
@@ -319,7 +332,7 @@ function Relogin({ onDone }: { onDone: () => void }) {
   );
 }
 
-function TxForm({ guarda, meta, tx, onClose, onSaved }: { guarda: Guarda; meta: Meta; tx: Tx | null; onClose: () => void; onSaved: () => void }) {
+function TxForm({ guarda, meta, tx, onClose, onConfirm, onSaved }: { guarda: Guarda; onConfirm: (tx: Tx) => void; meta: Meta; tx: Tx | null; onClose: () => void; onSaved: () => void }) {
   const toLocal = (iso?: string) => {
     const d = iso ? new Date(iso) : new Date();
     return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -357,6 +370,7 @@ function TxForm({ guarda, meta, tx, onClose, onSaved }: { guarda: Guarda; meta: 
     e.preventDefault();
     const bad = lerCampoValor(amount).error ? "valor" : !description.trim() ? "descricao" : Number.isNaN(Date.parse(when)) ? "quando" : "";
     if (bad) { setSeen({ amount: true, description: true, when: true }); document.getElementById(bad)?.focus(); return; }
+    if (tx?.needs_review && now === start) { if (!busy) onConfirm(tx); return; } // nada mudou: só confirmar
     const body = { kind, amount, description, category, account, occurred_at: new Date(when).toISOString() };
     if (!busy) run("salvar", () => api(tx ? `/transactions/${tx.id}` : "/transactions", { method: tx ? "PATCH" : "POST", body }));
   };
