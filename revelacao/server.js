@@ -1517,9 +1517,10 @@ const rotas = [
     const s = pegarSessao(id);
     const f = s.fotos.find((x) => x.id === fid);
     if (f) {
-      s.fotos = s.fotos.filter((x) => x !== f);
+      // se o arquivo não puder ser apagado, a foto continua no pedido e a tela avisa
       await fsp.rm(path.join(dirSessao(id), `${fid}.${f.ext}`), { force: true });
-      await fsp.rm(path.join(dirSessao(id), `${fid}_mini.jpg`), { force: true });
+      s.fotos = s.fotos.filter((x) => x !== f);
+      await fsp.rm(path.join(dirSessao(id), `${fid}_mini.jpg`), { force: true }).catch(() => {});
     }
     json(res, 200, { ok: true });
   }],

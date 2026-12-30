@@ -306,14 +306,56 @@ function adicionarMini(foto) {
   $('#grade-minis').append(tile);
 }
 
-async function removerFoto(foto) {
+/** A pessoa já mexeu nesta foto? (enquadramento, giro, papel ou escrita) */
+function temAjuste(foto) {
+  const novo = novoAjuste();
+  return !!foto.legenda?.texto?.trim() || Object.keys(novo).some((k) => foto[k] !== novo[k]);
+}
+
+function removerFoto(foto) {
+  if (foto.removendo) return;
+  if (!temAjuste(foto)) return tirarFoto(foto);
+  aviso('Remover esta foto?', `Você já ajustou “${foto.nome}”. O ajuste${foto.legenda?.texto?.trim() ? ' e a escrita se perdem' : ' se perde'}.`, [
+    ['Manter', null],
+    ['Remover', () => tirarFoto(foto)],
+  ]);
+}
+
+/** Cobre a foto com "Removendo…" (ou descobre) onde ela estiver aparecendo. */
+function cobrirFoto(foto) {
+  for (const [bloco, onde] of [[$(`.mini[data-id="${foto.id}"]`), null], [foto.cartao, '.cartao-foto']]) {
+    if (!bloco) continue;
+    $('.veu', bloco)?.remove();
+    bloco.inert = !!foto.removendo;
+    if (foto.removendo) (onde ? $(onde, bloco) : bloco).append(el('span', { class: 'veu' }, 'Removendo…'));
+  }
+}
+
+/** Só sai da tela depois que o servidor confirma: se falhar, a foto continua no pedido. */
+async function tirarFoto(foto) {
+  const minha = E.sessao;
+  if (!minha || foto.removendo) return;
+  const bloco = document.activeElement?.closest('.mini, .cartao'); // para devolver o foco à foto vizinha
+  const vizinha = bloco && (bloco.nextElementSibling || bloco.previousElementSibling);
+  foto.removendo = true;
+  cobrirFoto(foto);
+  try {
+    await api(urlOriginal(foto), { metodo: 'DELETE' });
+  } catch (e) {
+    if (E.sessao !== minha) return;
+    foto.removendo = false;
+    cobrirFoto(foto);
+    aviso('Não consegui remover a foto', `${e.message} Ela continua no pedido.`);
+    return;
+  }
+  if (E.sessao !== minha) return;
   E.removidas.add(foto.id);
   E.fotos = E.fotos.filter((f) => f !== foto);
   $(`.mini[data-id="${foto.id}"]`)?.remove();
   foto.cartao?.remove();
   atualizarGaleria();
   atualizarResumo();
-  if (E.sessao) api(`${urlOriginal(foto)}`, { metodo: 'DELETE' }).catch(() => {});
+  if (vizinha?.isConnected) $('.mini-x, .cartao-lixo', vizinha)?.focus();
   if (!E.fotos.length && E.tela === 'pedido' && !BALCAO) irPara('fotos');
 }
 
@@ -491,6 +533,7 @@ function cartao(foto) {
     qtd.definir(foto.copias);
   };
   foto.pintarCartao();
+  if (foto.removendo) cobrirFoto(foto);
   return raiz;
 }
 
@@ -740,6 +783,7 @@ async function revisarPedido() {
   if (!E.fotos.length || !E.sessao) return;
   await receberNovas(E.sessao);
   if (E.tela !== 'pedido') return;
+  if (E.fotos.some((f) => f.removendo)) return aviso('Ainda removendo uma foto', 'Espere um instante e toque em “Revelar fotos” de novo.');
   if (quantasFaltam()) avisarFaltando();
   else confirmarPedido();
 }

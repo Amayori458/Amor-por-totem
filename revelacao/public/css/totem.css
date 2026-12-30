@@ -103,6 +103,7 @@ img { -webkit-user-drag: none; }
 .mini { position: relative; aspect-ratio: 1; border-radius: var(--radius-md); overflow: hidden; background: var(--turquesa-soft); box-shadow: var(--shadow-sm); animation: chega .35s ease-out; }
 @keyframes chega { from { opacity: 0; transform: scale(.9); } }
 .mini img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.veu { position: absolute; inset: 0; border-radius: inherit; background: #10302f99; display: grid; place-items: center; color: #fff; font: 700 1.05rem/1.2 var(--font-sans); }
 .totem .mini-x { position: absolute; top: .4rem; right: .4rem; width: 3rem; height: 3rem; padding: 0; border-radius: 50%; border: 0; background: #ffffffe6; box-shadow: var(--shadow-sm); }
 
 /* ── 2 · montar pedido ── */
