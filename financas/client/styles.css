@@ -19,6 +19,8 @@ body { font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sa
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: none; -webkit-tap-highlight-color: transparent; }
 button:disabled { opacity: .45; cursor: default; }
+button:active:not(:disabled) { filter: brightness(.88); }
+:is(.icon, nav button, .tx, .secondary, .danger, .copy button):active:not(:disabled) { background: var(--track); }
 h1, h2, p { margin: 0; }
 .muted { color: var(--muted); }
 .num { font-variant-numeric: tabular-nums; white-space: nowrap; }

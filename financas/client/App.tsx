@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type MutableRefObject, type ReactNode } from "react";
 import { api, brl, Unauthorized, type Kind, type Meta, type Summary, type Tx } from "./api.ts";
 
 const TZ = "America/Sao_Paulo";
@@ -20,6 +20,8 @@ const signed = (t: Pick<Tx, "kind" | "amount_cents">) =>
 
 type Tab = "resumo" | "lancamentos" | "automacao";
 type Sheet = { mode: "new" } | { mode: "edit"; tx: Tx } | { mode: "paste" } | null;
+/** O que a janela aberta tem a perder: texto digitado ou um envio em andamento. */
+type Guarda = MutableRefObject<{ mudou: boolean; enviando: boolean }>;
 
 export function App() {
   const [auth, setAuth] = useState<boolean | null>(null);
@@ -59,6 +61,9 @@ function Main({ onLogout }: { onLogout: () => void }) {
   const [meta, setMeta] = useState<Meta | null>(null);
   const [sheet, setSheet] = useState<Sheet>(null);
   const [error, setError] = useState("");
+  const [metaError, setMetaError] = useState("");
+  const guarda: Guarda = useRef({ mudou: false, enviando: false });
+  const origem = useRef<HTMLElement | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -70,7 +75,30 @@ function Main({ onLogout }: { onLogout: () => void }) {
   }, [month, onLogout]);
 
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { api<Meta>("/meta").then(setMeta, () => {}); }, []);
+  const loadMeta = useCallback(() => {
+    setMetaError("");
+    api<Meta>("/meta").then(setMeta, (err) => setMetaError((err as Error).message || "Não consegui carregar."));
+  }, []);
+  // Se as contas e categorias falharam ao abrir, tenta de novo quando alguém precisa delas.
+  const needsMeta = sheet !== null || tab === "automacao";
+  useEffect(() => { if (!meta) loadMeta(); }, [meta, needsMeta, loadMeta]);
+
+  const open = (s: Sheet) => {
+    origem.current = document.activeElement as HTMLElement | null;
+    guarda.current = { mudou: false, enviando: false };
+    setSheet(s);
+  };
+  const close = () => {
+    if (guarda.current.enviando) return;
+    if (guarda.current.mudou && !confirm("Fechar e perder o que você digitou?")) return;
+    setSheet(null);
+  };
+  useEffect(() => {
+    if (!sheet) { origem.current?.focus(); return; }
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [sheet]);
   // Lançamentos chegam pelo Atalho com o app fechado: recarrega ao voltar para ele.
   useEffect(() => {
     const onVisible = () => { if (document.visibilityState === "visible") load(); };
@@ -89,27 +117,41 @@ function Main({ onLogout }: { onLogout: () => void }) {
       <main>
         {error && <p className="error" role="alert">{error}</p>}
         {tab === "resumo" && (summary ? <Resumo s={summary} onReview={() => setTab("lancamentos")} /> : <p className="muted">Carregando…</p>)}
-        {tab === "lancamentos" && (txs ? <Lancamentos txs={txs} onOpen={(tx) => setSheet({ mode: "edit", tx })} /> : <p className="muted">Carregando…</p>)}
-        {tab === "automacao" && <Automacao token={meta?.ingestToken ?? ""} onPaste={() => setSheet({ mode: "paste" })} onLogout={async () => { await api("/logout", { method: "POST" }); onLogout(); }} />}
+        {tab === "lancamentos" && (txs ? <Lancamentos txs={txs} onOpen={(tx) => open({ mode: "edit", tx })} /> : <p className="muted">Carregando…</p>)}
+        {tab === "automacao" && <Automacao token={meta?.ingestToken ?? ""} tokenError={metaError} onRetry={loadMeta} onPaste={() => open({ mode: "paste" })} onLogout={async () => { await api("/logout", { method: "POST" }); onLogout(); }} />}
       </main>
 
-      <button className="fab" aria-label="Novo lançamento" onClick={() => setSheet({ mode: "new" })}>+</button>
+      <button className="fab" aria-label="Novo lançamento" onClick={() => open({ mode: "new" })}>+</button>
       <nav>
         {([["resumo", "Resumo"], ["lancamentos", "Lançamentos"], ["automacao", "Automação"]] as [Tab, string][]).map(([id, label]) => (
           <button key={id} className={tab === id ? "active" : ""} aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)}>{label}</button>
         ))}
       </nav>
 
-      {sheet && meta && (
-        <div className="backdrop" onClick={(e) => { if (e.target === e.currentTarget) setSheet(null); }}>
+      {sheet && (
+        <div className="backdrop" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
           <div className="sheet" role="dialog" aria-modal="true">
             {sheet.mode === "paste"
-              ? <PasteForm onClose={() => setSheet(null)} onSaved={() => { setSheet(null); load(); }} />
-              : <TxForm meta={meta} tx={sheet.mode === "edit" ? sheet.tx : null} onClose={() => setSheet(null)} onSaved={() => { setSheet(null); load(); }} />}
+              ? <PasteForm guarda={guarda} onClose={close} onSaved={() => { setSheet(null); load(); }} />
+              : !meta
+              ? <MetaWait error={metaError} onRetry={loadMeta} onClose={close} />
+              : <TxForm guarda={guarda} meta={meta} tx={sheet.mode === "edit" ? sheet.tx : null} onClose={close} onSaved={() => { setSheet(null); load(); }} />}
           </div>
         </div>
       )}
     </div>
+  );
+}
+
+/** A janela já abre no toque; o formulário entra quando as contas e categorias chegarem. */
+function MetaWait({ error, onRetry, onClose }: { error: string; onRetry: () => void; onClose: () => void }) {
+  return (
+    <>
+      <div className="sheet-head"><h2>Lançamento</h2><button type="button" className="icon" aria-label="Fechar" autoFocus onClick={onClose}>✕</button></div>
+      {error
+        ? <><p className="error" role="alert">Não consegui carregar as contas e categorias. {error}</p><div className="actions"><button className="primary" onClick={onRetry}>Tentar de novo</button></div></>
+        : <p className="muted" role="status">Carregando…</p>}
+    </>
   );
 }
 
@@ -225,7 +267,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   return <label className="field"><span>{label}</span>{children}</label>;
 }
 
-function TxForm({ meta, tx, onClose, onSaved }: { meta: Meta; tx: Tx | null; onClose: () => void; onSaved: () => void }) {
+function TxForm({ guarda, meta, tx, onClose, onSaved }: { guarda: Guarda; meta: Meta; tx: Tx | null; onClose: () => void; onSaved: () => void }) {
   const toLocal = (iso?: string) => {
     const d = iso ? new Date(iso) : new Date();
     return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -237,7 +279,10 @@ function TxForm({ meta, tx, onClose, onSaved }: { meta: Meta; tx: Tx | null; onC
   const [account, setAccount] = useState(tx?.account ?? meta.accounts[0]);
   const [when, setWhen] = useState(toLocal(tx?.occurred_at));
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"" | "salvar" | "excluir">("");
+  const now = JSON.stringify([kind, amount, description, category, account, when]);
+  const [start] = useState(now);
+  guarda.current = { mudou: now !== start, enviando: !!busy };
 
   const base = kind === "expense" ? meta.expenseCategories : kind === "income" ? meta.incomeCategories : ["Investimentos"];
   const categories = base.includes(category) ? base : [category, ...base];
@@ -247,19 +292,19 @@ function TxForm({ meta, tx, onClose, onSaved }: { meta: Meta; tx: Tx | null; onC
     if (!list.includes(category)) setCategory(k === "transfer" ? "Investimentos" : k === "income" ? "Recebimentos" : "Outros");
   };
 
-  const run = async (fn: () => Promise<unknown>) => {
-    setBusy(true); setError("");
-    try { await fn(); onSaved(); } catch (err) { setError((err as Error).message); setBusy(false); }
+  const run = async (what: "salvar" | "excluir", fn: () => Promise<unknown>) => {
+    setBusy(what); setError("");
+    try { await fn(); onSaved(); } catch (err) { setError((err as Error).message); setBusy(""); }
   };
   const save = (e: FormEvent) => {
     e.preventDefault();
     const body = { kind, amount, description, category, account, occurred_at: new Date(when).toISOString() };
-    run(() => api(tx ? `/transactions/${tx.id}` : "/transactions", { method: tx ? "PATCH" : "POST", body }));
+    if (!busy) run("salvar", () => api(tx ? `/transactions/${tx.id}` : "/transactions", { method: tx ? "PATCH" : "POST", body }));
   };
 
   return (
     <form onSubmit={save}>
-      <div className="sheet-head"><h2>{tx ? "Editar lançamento" : "Novo lançamento"}</h2><button type="button" className="icon" aria-label="Fechar" onClick={onClose}>✕</button></div>
+      <div className="sheet-head"><h2>{tx ? "Editar lançamento" : "Novo lançamento"}</h2><button type="button" className="icon" aria-label="Fechar" disabled={!!busy} onClick={onClose}>✕</button></div>
       <div className="segmented" role="group" aria-label="Tipo">
         {(Object.keys(KIND_LABEL) as Kind[]).map((k) => (
           <button type="button" key={k} className={kind === k ? "active" : ""} aria-pressed={kind === k} onClick={() => pickKind(k)}>{KIND_LABEL[k]}</button>
@@ -275,47 +320,61 @@ function TxForm({ meta, tx, onClose, onSaved }: { meta: Meta; tx: Tx | null; onC
       {tx?.raw_text && <p className="raw"><span className="label">Notificação original</span>{tx.raw_text}</p>}
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions">
-        {tx && <button type="button" className="danger" disabled={busy} onClick={() => { if (confirm("Excluir este lançamento?")) run(() => api(`/transactions/${tx.id}`, { method: "DELETE" })); }}>Excluir</button>}
-        <button className="primary" disabled={busy}>{tx?.needs_review ? "Confirmar" : "Salvar"}</button>
+        {tx && <button type="button" className="danger" disabled={!!busy} aria-busy={busy === "excluir"} onClick={() => { if (confirm("Excluir este lançamento?")) run("excluir", () => api(`/transactions/${tx.id}`, { method: "DELETE" })); }}>{busy === "excluir" ? "Excluindo…" : "Excluir"}</button>}
+        <button className="primary" disabled={!!busy} aria-busy={busy === "salvar"}>{busy === "salvar" ? "Salvando…" : tx?.needs_review ? "Confirmar" : "Salvar"}</button>
       </div>
     </form>
   );
 }
 
-function PasteForm({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+function PasteForm({ guarda, onClose, onSaved }: { guarda: Guarda; onClose: () => void; onSaved: () => void }) {
   const [text, setText] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  guarda.current = { mudou: !!text.trim(), enviando: busy };
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     setBusy(true); setError("");
     try { await api("/ingest", { method: "POST", body: { text } }); onSaved(); }
     catch (err) { setError((err as Error).message); setBusy(false); }
   };
   return (
     <form onSubmit={submit}>
-      <div className="sheet-head"><h2>Colar notificação</h2><button type="button" className="icon" aria-label="Fechar" onClick={onClose}>✕</button></div>
+      <div className="sheet-head"><h2>Colar notificação</h2><button type="button" className="icon" aria-label="Fechar" disabled={busy} onClick={onClose}>✕</button></div>
       <Field label="Texto da notificação do banco (uma ou várias)">
         <textarea rows={6} value={text} onChange={(e) => setText(e.target.value)} placeholder={"Compra aprovada\nCompra de R$ 25,90 APROVADA em PADARIA…"} required autoFocus />
       </Field>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="actions"><button className="primary" disabled={busy || !text.trim()}>Registrar</button></div>
+      <div className="actions"><button className="primary" disabled={busy || !text.trim()} aria-busy={busy}>{busy ? "Registrando…" : "Registrar"}</button></div>
     </form>
   );
 }
 
 function Copy({ value, label }: { value: string; label: string }) {
   const [done, setDone] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(value); setFailed(false); setDone(true); setTimeout(() => setDone(false), 1500); }
+    catch { setFailed(true); }
+  };
   return (
     <div className="copy">
       <span className="label">{label}</span>
       <code>{value}</code>
-      <button onClick={async () => { await navigator.clipboard.writeText(value); setDone(true); setTimeout(() => setDone(false), 1500); }}>{done ? "Copiado ✓" : "Copiar"}</button>
+      <button onClick={copy}>{done ? "Copiado ✓" : "Copiar"}</button>
+      {failed && <p className="error" role="alert">Não consegui copiar. Selecione o texto e copie à mão.</p>}
     </div>
   );
 }
 
-function Automacao({ token, onPaste, onLogout }: { token: string; onPaste: () => void; onLogout: () => void }) {
+function Automacao({ token, tokenError, onRetry, onPaste, onLogout }: { token: string; tokenError: string; onRetry: () => void; onPaste: () => void; onLogout: () => Promise<void> }) {
+  const [leaving, setLeaving] = useState(false);
+  const [leaveError, setLeaveError] = useState("");
+  const leave = async () => {
+    setLeaving(true); setLeaveError("");
+    try { await onLogout(); } catch { setLeaveError("Não consegui sair. Tente de novo."); setLeaving(false); }
+  };
   const url = `${location.origin}/api/ingest`;
   return (
     <>
@@ -323,7 +382,9 @@ function Automacao({ token, onPaste, onLogout }: { token: string; onPaste: () =>
         <h2>Como os lançamentos chegam sozinhos</h2>
         <p>O iPhone não deixa nenhum app ler as notificações de outro. O caminho é o app <b>Atalhos</b>, da Apple, enviar cada movimentação para este endereço:</p>
         <Copy label="Endereço (URL)" value={url} />
-        <Copy label="Token (cabeçalho Authorization)" value={`Bearer ${token}`} />
+        {token ? <Copy label="Token (cabeçalho Authorization)" value={`Bearer ${token}`} />
+          : tokenError ? <><p className="error" role="alert">Não consegui carregar a chave de acesso. {tokenError}</p><button className="secondary" onClick={onRetry}>Tentar de novo</button></>
+          : <p className="muted" role="status">Carregando a chave de acesso…</p>}
       </section>
 
       <section className="card">
@@ -355,7 +416,8 @@ function Automacao({ token, onPaste, onLogout }: { token: string; onPaste: () =>
       <section className="card">
         <h2>Instalar como app</h2>
         <p>No Safari: botão <b>Compartilhar</b> → <b>Adicionar à Tela de Início</b>.</p>
-        <button className="secondary" onClick={onLogout}>Sair</button>
+        <button className="secondary" disabled={leaving} aria-busy={leaving} onClick={leave}>{leaving ? "Saindo…" : "Sair"}</button>
+        {leaveError && <p className="error" role="alert">{leaveError}</p>}
       </section>
     </>
   );

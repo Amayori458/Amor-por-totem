@@ -31,14 +31,21 @@ export interface Meta {
   ingestToken: string;
 }
 
+// Sem resposta nesse tempo, o botão é liberado e a pessoa é avisada.
+const LIMITE_MS = 30_000;
+
 export class Unauthorized extends Error {}
 
 export async function api<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
   const res = await fetch(`/api${path}`, {
+    signal: AbortSignal.timeout?.(LIMITE_MS),
     method: init?.method ?? "GET",
     headers: init?.body ? { "Content-Type": "application/json" } : undefined,
     body: init?.body ? JSON.stringify(init.body) : undefined,
     credentials: "same-origin",
+  }).catch((err) => {
+    if (err?.name === "TimeoutError") throw new Error("O servidor demorou demais para responder. Confira na lista antes de tentar de novo.");
+    throw err;
   });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== "/login") throw new Unauthorized();
